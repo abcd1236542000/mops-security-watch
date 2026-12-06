@@ -3,6 +3,8 @@
 最新在最上方。每次改動行為、指令、規則、資料格式或部署方式時加一行（日期、做了什麼、為什麼）。
 文中的筆數是「當時」的數字，不代表現況。本檔不會被預設載入 coding agent 的上下文，需要查歷史時再讀。
 
+- 2026-12-07　一年資料補齊後跑 `build_graph.mjs --report`：子公司抽取沒有新錯誤；新增廠商 `統一資訊`（葡眾企業事件，`VENDORS` 現有 5 家）。同時發現「廠商」兩字會把「廠商只是協助處理」的事件誤歸為委外供應鏈，記為已知問題 5。
+- 2026-12-07　第一次在 GitHub Actions 實跑成功：MOPS 未擋 GitHub 的 IP（首次請求逾時一次、重試成功），機器人提交狀態檔，Pages 發布圖譜。
 - 2026-12-07　專案指示改以 `AGENTS.md` 為唯一來源（其他 coding agent 也讀得到）；`CLAUDE.md` 先縮成 `@AGENTS.md` import 入口，之後由使用者刪除（Claude Code 直接讀 `AGENTS.md`）。標頭改為通用寫法，並把 Claude 專屬的說法（dataviz skill、artifact 工具）改成通用或標明僅 Claude Code 適用。
 - 2026-12-06　重構 `CLAUDE.md`：守則集中置頂、移除與 README／workflow 重複的細節、迭代紀錄移到本檔。
 - 2026-12-06　決定：GitHub 公開 repo＋Pages；不附 LICENSE（保留所有權利）；`其他` 分類的 7 筆誤判先不處理，之後再修。

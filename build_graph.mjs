@@ -24,6 +24,7 @@ const VENDORS = [
   { id: "CYBERBIZ", name: "順立智慧（Cyberbiz）", re: /順立智慧|順立公司|Cyberbiz/i },
   { id: "EBISA", name: "伊比薩", re: /伊比薩/ },
   { id: "PAYNOW", name: "立吉富線上金流（PayNow）", re: /立吉富|PayNow/i },
+  { id: "UNIFIED_INFO", name: "統一資訊", re: /統一資訊/ },
 ];
 const CATEGORIES = ["直接攻擊", "委外供應鏈", "個資外洩"]; // 顏色位置固定，不隨篩選改變
 /** 子公司名稱到此為止的字樣（之後是事件描述） */

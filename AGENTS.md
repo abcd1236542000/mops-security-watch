@@ -77,7 +77,7 @@ MOPS ajax_t05st02（逐日 POST）────┘       └→ mops_security_sta
 ### 圖譜（build_graph.mjs + graph.template.html）
 
 - `build_graph.mjs` 把 CSV 轉成 `{nodes, links, events}`，取代樣板中的 `/*__GRAPH_DATA__*/`（需跳脫 `<` 與 U+2028／2029）。前端用 d3 v7.9.0（cdnjs，唯一的執行期外部依賴）。形狀編碼節點類型（圓＝上市櫃、方＝子公司、菱＝廠商），顏色編碼分類；另有表格視圖。
-- **關係抽取是啟發式、需人工維護**：子公司用 regex 從**主旨**抽；廠商只認 `VENDORS` 陣列（91APP、順立智慧／Cyberbiz、伊比薩、PayNow），比對**說明全文**；91APP 同時是上市公司，以 `listedCode` 併成同一節點。新廠商要手動加進 `VENDORS`，`--report` 會列出「委外供應鏈但沒點名已知廠商」的事件與公司名候選。
+- **關係抽取是啟發式、需人工維護**：子公司用 regex 從**主旨**抽；廠商只認 `VENDORS` 陣列（91APP、順立智慧／Cyberbiz、伊比薩、PayNow、統一資訊），比對**說明全文**；91APP 同時是上市公司，以 `listedCode` 併成同一節點。新廠商要手動加進 `VENDORS`，`--report` 會列出「委外供應鏈但沒點名已知廠商」的事件與公司名候選。
 - 節點 id：上市櫃 `L:<公司代號>`、純廠商 `V:<id>`。節點顏色＝其事件最多的分類（同數取最新）；純廠商沒有自己的事件，沿用其客戶事件的主要分類。
 
 ## 部署
@@ -85,15 +85,17 @@ MOPS ajax_t05st02（逐日 POST）────┘       └→ mops_security_sta
 - 排程與發布步驟以 `.github/workflows/update.yml` 為準，設定步驟在 `README.md`，這裡不重複；改動它們時同步改 README。
 - 已定案：公開 repo ＋ GitHub Pages；**不附 LICENSE**（保留所有權利，使用者決定，不要自行新增）。
 - 只 commit `mops_security_events.csv` 與 `mops_security_state.json`；`graph.html` 列在 `.gitignore`，只經 Pages 發布。上線後 Actions 是主要寫入者，本機更新前先 `git pull`，避免 CSV 衝突。
-- 現況（2026-12-06）：檔案已備好、尚未推送；**MOPS 是否擋 GitHub 的海外 IP 未實測**，須先手動觸發一次。
-- 舊的私人 artifact（slug `a60023dc-0ef8-43a0-b0be-6d91242570e5`）：只有具備 claude-artifacts MCP 工具的 Claude Code 能更新——以 `publish_files` 帶最新 `base_version`（先 `get_artifact`）把 `graph.html` 發布為 `index.html`。Pages 上線後可淘汰。
+- 現況（2026-12-07）：repo 為 `abcd1236542000/mops-security-watch`，Pages 網址 `https://abcd1236542000.github.io/mops-security-watch/`，已實跑成功並由 Actions 每日更新。MOPS 沒有擋 GitHub 的 IP，但第一次實跑時有一次 30 秒逾時（重試成功）；若之後常逾時，考慮 self-hosted runner。
+- 本機在這台 Windows 上 `git push`／`pull` 可能遇到 SSL 憑證錯誤（git 內建憑證包不信任本機網路環境的憑證）；單次加 `-c http.sslBackend=schannel` 即可，不要關閉憑證驗證。
+- 舊的私人 artifact（slug `a60023dc-0ef8-43a0-b0be-6d91242570e5`）已被 Pages 取代，不再更新，可刪除；只有具備 claude-artifacts MCP 工具的 Claude Code 能操作它。
 
 ## 已知問題
 
 1. **收錄規則有誤判，使用者決定之後再修**：`INCLUDE` 的 `資安` 會在「增資安傑特」「合資安排」跨詞命中，公司名含「資訊安全」也會命中，分類落為 `其他`（2026-12-06 有 7 筆）。它們被 `evOk()` 濾掉所以網頁上看不到，但仍在 CSV 裡、會隨 repo 公開。修法候選：`INCLUDE` 以負向後行斷言排除「增／合／投／融／出／獨／募／減」＋資安並先剔除公司名；或讓圖譜也顯示 `其他`。
-2. 「未經授權之異常存取」「未經授權讀取」不在個資外洩的 regex 內（約 10 筆，多為順立／葡眾相關與一零四的履歷外洩）。放寬會改變分布，使用者尚未同意。
-3. 部分委外事件只寫「廠商通知」而未點名，無法連到廠商節點；`統一資訊股份有限公司` 是候選，尚未加入 `VENDORS`。一年資料補齊後應重跑 `--report` 看有無新廠商。
+2. 「未經授權之異常存取」「未經授權讀取」「資料遭外流」不在個資外洩的 regex 內（約 10 筆，多為順立／葡眾相關與一零四的履歷外洩）。放寬會改變分布，使用者尚未同意。
+3. 部分委外事件的說明沒有點名廠商，無法連到廠商節點（2026-12-07 有 10 則，例如飛宏的網站代管廠商、騰勢與中天／王品／瓦城的「廠商通知」）。資料更新後仍應不定期重跑 `--report`，看有無新廠商。
 4. 分類是單一標籤，同一事件含多種性質時只顯示優先序最高者。
+5. **`委外供應鏈` 的 regex 會被「廠商」兩字誤觸**：廠商只是協助處理的角色時也被歸為委外供應鏈。例如五福 2026-01-27（「系統廠商協助處理」）、毛寶 2026-11-03（「會同系統維運廠商」調查），實際都是自家系統被攻擊，應為直接攻擊或個資外洩；至少 2 筆。修法候選：要求「廠商」與「通知／發生／遭受／異常」出現在同一句，或排除前後接「協助／會同／配合」的廠商。使用者尚未決定。
 
 ## 維護本文件
 
