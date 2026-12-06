@@ -3,6 +3,7 @@
 最新在最上方。每次改動行為、指令、規則、資料格式或部署方式時加一行（日期、做了什麼、為什麼）。
 文中的筆數是「當時」的數字，不代表現況。本檔不會被預設載入 coding agent 的上下文，需要查歷史時再讀。
 
+- 2026-12-07　**決定（不改）**：評估過把圖譜資料拆成外部 `graph.json`、讓固定的 HTML 以 `fetch` 讀取，結論是現階段效益不大，暫不做。理由：repo 不會變肥（`graph.html` 本來就不進 repo、只經 Pages 發布）；資料 gzip 後僅約 72KB，載入不慢；目前沒有其他程式要讀圖譜 JSON；原始資料已可由 `https://raw.githubusercontent.com/abcd1236542000/mops-security-watch/main/mops_security_events.csv` 取得（帶 CORS、每天隨 Actions 更新）。重新評估的條件：資料量大到首屏變慢（JSON 約 1～2MB 以上）、有程式需要讀圖譜 JSON、或想改成「從分支發布」。若要做，建議混合式：repo 不提交 JSON，Actions 只在 `_site` 產出 `index.html`＋`data/graph.json`，`build_graph.mjs` 加 `--external`、預設仍輸出內嵌版以相容本機雙擊開啟；樣板要處理版本錯位（資料帶版本欄位、`fetch` 用 `no-cache`）與載入／失敗畫面。
 - 2026-12-07　一年資料補齊後跑 `build_graph.mjs --report`：子公司抽取沒有新錯誤；新增廠商 `統一資訊`（葡眾企業事件，`VENDORS` 現有 5 家）。同時發現「廠商」兩字會把「廠商只是協助處理」的事件誤歸為委外供應鏈，記為已知問題 5。
 - 2026-12-07　第一次在 GitHub Actions 實跑成功：MOPS 未擋 GitHub 的 IP（首次請求逾時一次、重試成功），機器人提交狀態檔，Pages 發布圖譜。
 - 2026-12-07　專案指示改以 `AGENTS.md` 為唯一來源（其他 coding agent 也讀得到）；`CLAUDE.md` 先縮成 `@AGENTS.md` import 入口，之後由使用者刪除（Claude Code 直接讀 `AGENTS.md`）。標頭改為通用寫法，並把 Claude 專屬的說法（dataviz skill、artifact 工具）改成通用或標明僅 Claude Code 適用。
