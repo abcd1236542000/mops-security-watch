@@ -1,0 +1,66 @@
+# MOPS 資安重大訊息追蹤與關係圖譜
+
+追蹤公開資訊觀測站（MOPS）上市、上櫃、興櫃、公發公司的**資安重大訊息**，整理成 CSV，並產生互動式關係圖譜：哪間公司、它的子公司、以及共同使用的第三方廠商，發生過資安事件。
+
+- 線上圖譜：`https://<你的帳號>.github.io/<repo 名稱>/`（部署後由 GitHub Pages 提供，每天自動更新）
+- 資料：[`mops_security_events.csv`](mops_security_events.csv)（UTF-8 含 BOM，可直接用 Excel 開啟）
+
+> 資料取自公開資訊觀測站的公開重訊。事件分類與關係企業是由程式依重訊文字**自動判斷**，可能有誤或遺漏，請以重訊原文為準（CSV 的「連結」欄可直接開啟原文）。
+
+## CSV 欄位
+
+| 欄位 | 說明 |
+|---|---|
+| 發言日期／發言時間／公司代號／公司名稱 | 民國年日期，如 `115/12/06` |
+| 分類 | `個資外洩`、`委外供應鏈`、`直接攻擊`（單一標籤，依序優先） |
+| 後續說明 | 主旨含「後續／補充／更正」等字樣時為 `Y` |
+| 符合條款 | 如 `第51款` |
+| 來源 | `MOPS-HTML`、`TWSE-API`、`TPEx-API`，合併時以 `+` 相連 |
+| 主旨／說明／連結 | 說明為全文；連結指向該則重訊在 MOPS 的詳細頁 |
+
+## 本機使用
+
+需要 Node 18 以上，沒有任何套件要安裝。
+
+```bash
+node main.mjs                  # 日常增量更新
+node main.mjs --from 2025-12-06 --to 2026-06-09 --no-api   # 補指定區間
+node main.mjs --backfill 365   # 從今天往前重掃 365 天
+node build_graph.mjs           # CSV → graph.html（用瀏覽器直接開啟）
+node build_graph.mjs --report  # 另外印出子公司／廠商抽取結果供人工檢查
+```
+
+每天之間隔 3 秒以避免對 MOPS 造成負擔，掃一年約 20 分鐘。**整輪結束才寫入 CSV，請勿中途中斷。**
+更完整的設計說明與注意事項在 [`AGENTS.md`](AGENTS.md)。
+
+## 部署到 GitHub（一次性設定）
+
+1. 建立**公開** repo，把整個專案推上去。`mops_security_events.csv` 與 `mops_security_state.json` **都要一起推**（後者記錄抓到哪一天，沒有它第一次排程會從頭回補 180 天）。
+2. 到 repo 的 **Settings → Pages**，**Source** 選 **GitHub Actions**。
+3. 到 **Actions → update-data → Run workflow** 手動執行一次，確認 GitHub 上抓得到 MOPS（見下方「抓不到時」）。
+4. 成功後，Pages 網址會顯示在該次執行的 `deploy` job；之後每天台灣時間約 22:00 自動執行。
+5. 若 `提交資料` 步驟出現 403，到 Settings → Actions → General → Workflow permissions，改選 **Read and write permissions**。
+
+## 每天自動更新做什麼
+
+[`.github/workflows/update.yml`](.github/workflows/update.yml)：
+
+1. 執行 `node main.mjs`（從上次完成日的前一天接著補，並重掃最近 3 天）。
+2. 有變動就 commit `mops_security_events.csv` 與 `mops_security_state.json`。
+3. 重建圖譜並發布到 GitHub Pages。`graph.html` 是產物，**不會**提交進 repo。
+
+若有日子抓取失敗，已抓到的資料仍會先提交，執行結果標示為失敗（你會收到通知信）；進度只推進到第一個失敗日的前一天，下次執行會自動補上。
+手動執行時可填「起日／迄日」補指定區間，例如補一段歷史資料。
+
+排程時間以 UTC 設定（`0 14 * * *`），GitHub 的排程可能延遲數分鐘到數十分鐘，這是正常的。
+
+## 抓不到時
+
+GitHub 的執行環境在海外，MOPS 可能限制或封鎖這類來源。徵兆是 `抓取重訊` 步驟出現大量 `[warn] MOPS … 失敗`，或 `回應不像重訊列表，視為失敗`。處理方式二選一：
+
+- **在自己的電腦上跑**：到 Settings → Actions → Runners 新增 self-hosted runner，再把 workflow 的 `runs-on: ubuntu-latest` 改成 `self-hosted`。公開 repo 使用 self-hosted runner 有風險，請在 Settings → Actions → General 把 fork 的 workflow 設為需要核准；本 workflow 只由排程與手動觸發，不會被 fork 的 PR 觸發。
+- **不用 Actions 抓資料**：改用 Windows 工作排程器在本機每天執行 `node main.mjs`，再 `git push`。此時 workflow 要改成「有 push 就只重建並發布 Pages」：把 `抓取重訊`、`提交資料`、`若抓取有失敗…` 三個步驟移除，並加上 `on: push`（限定路徑 `mops_security_events.csv`）。
+
+## 授權
+
+保留所有權利（未附授權條款）。公開僅供檢視，未經同意不得重製、散布或再利用程式碼；資料的原始來源為公開資訊觀測站。

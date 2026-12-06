@@ -1,0 +1,19 @@
+# 產物：由 build_graph.mjs 產生，經 GitHub Pages 發布，不進 repo
+graph.html
+_site/
+
+# main.mjs 原子寫入時的暫存檔
+*.tmp
+
+# 本機備份與測試副本
+*.backup.*
+*.before-*
+test_*.html
+scratch/
+
+# 編輯器／工具的個人設定
+.vscode/
+.claude/settings.local.json
+node_modules/
+.DS_Store
+Thumbs.db

@@ -1,0 +1,763 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>資安事件關係圖譜</title>
+<style>
+/* 版面構想：上方一列篩選，左側圖譜舞台、右側詳情面板；圖譜以「群組」為單位排列，群組內力導向。
+   顏色只代表事件分類（三色），節點類型用形狀區分，UI 外框用中性色，避免與分類色混淆。 */
+:root {
+  --bg: #f9f9f9; --surface: #ffffff; --ink: #191919; --ink-2: #666666;
+  --line: #e7e7e7; --axis: #c2c2c2; --edge: #a3a8b0; --wash: rgba(11,11,11,0.06);
+  --cat-direct: #257de0; --cat-supply: #f47230; --cat-privacy: #00b894;
+  --warn-bg: #fff4d6; --warn-ink: #5c4300;
+  --font: system-ui, -apple-system, "Segoe UI", "Noto Sans TC", "Microsoft JhengHei", "PingFang TC", sans-serif;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0b0b0b; --surface: #191919; --ink: #efefef; --ink-2: #9c9c9c;
+    --line: #303030; --axis: #474747; --edge: #6b7078; --wash: rgba(255,255,255,0.08);
+    --cat-direct: #338ced; --cat-supply: #e76624; --cat-privacy: #00a888;
+    --warn-bg: #3a2f10; --warn-ink: #f3dca0; color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0b0b0b; --surface: #191919; --ink: #efefef; --ink-2: #9c9c9c;
+  --line: #303030; --axis: #474747; --edge: #6b7078; --wash: rgba(255,255,255,0.08);
+  --cat-direct: #338ced; --cat-supply: #e76624; --cat-privacy: #00a888;
+  --warn-bg: #3a2f10; --warn-ink: #f3dca0; color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body { background: var(--bg); color: var(--ink); font: 14px/1.5 var(--font); display: flex; flex-direction: column; }
+button, input { font: inherit; color: inherit; }
+a { color: inherit; text-decoration-color: var(--axis); text-underline-offset: 3px; }
+a:hover { text-decoration-color: currentColor; }
+:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+
+/* 頂列 */
+.top { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 20px; padding: 14px 20px 8px; }
+.top h1 { margin: 0; font-size: 20px; font-weight: 650; letter-spacing: .01em; text-wrap: balance; }
+.top .stats { color: var(--ink-2); font-size: 13px; flex: 1 1 320px; }
+.top .stats b { color: var(--ink); font-weight: 650; }
+.tabs { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--surface); }
+.tabs button { border: 0; background: none; padding: 5px 14px; cursor: pointer; color: var(--ink-2); }
+.tabs button[aria-pressed="true"] { background: var(--ink); color: var(--bg); font-weight: 600; }
+
+/* 篩選列（單一列，位於內容上方） */
+.filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; padding: 6px 20px 12px; border-bottom: 1px solid var(--line); }
+.fgroup { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.fgroup > .lbl { color: var(--ink-2); font-size: 12px; margin-right: 2px; }
+.chip { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--line); background: var(--surface); border-radius: 999px; padding: 3px 11px 3px 9px; cursor: pointer; min-height: 28px; }
+.chip:hover { background: var(--wash); }
+.chip[aria-pressed="true"] { border-color: var(--ink); }
+.chip[aria-pressed="false"] { color: var(--ink-2); }
+.chip[aria-pressed="false"] .sw { opacity: .3; }
+.chip .check { width: 12px; font-size: 12px; font-weight: 800; line-height: 1; text-align: center; }
+.chip[aria-pressed="false"] .check { visibility: hidden; }
+.sw { width: 10px; height: 10px; border-radius: 2px; flex: none; }
+.sw.c0 { background: var(--cat-direct); } .sw.c1 { background: var(--cat-supply); } .sw.c2 { background: var(--cat-privacy); }
+.search { position: relative; margin-left: auto; }
+.search input { border: 1px solid var(--line); background: var(--surface); border-radius: 8px; padding: 5px 10px; min-width: 220px; min-height: 30px; }
+.search input::placeholder { color: var(--ink-2); }
+
+/* 主區 */
+main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 420px; }
+#stage { position: relative; min-height: 0; background: var(--surface); overflow: hidden; display: flex; flex-direction: column; }
+#canvas { position: relative; flex: 1; min-height: 0; }
+#svg { width: 100%; height: 100%; display: block; cursor: grab; touch-action: none; }
+#svg:active { cursor: grabbing; }
+aside { min-height: 0; overflow: auto; border-left: 1px solid var(--line); background: var(--bg); padding: 16px 18px 28px; }
+#tableView { grid-column: 1 / -1; overflow: auto; background: var(--surface); padding: 0 20px 24px; }
+[hidden] { display: none !important; }
+
+/* 圖 */
+.link { stroke: var(--edge); stroke-width: 1.6px; fill: none; vector-effect: non-scaling-stroke; }
+.link.vendor { stroke-dasharray: 5 4; }
+.link-hit { stroke: transparent; stroke-width: 12px; vector-effect: non-scaling-stroke; cursor: help; }
+.shape { stroke: var(--surface); stroke-width: 2px; vector-effect: non-scaling-stroke; }
+.c0 .shape, .shape.c0 { fill: var(--cat-direct); } .c1 .shape, .shape.c1 { fill: var(--cat-supply); } .c2 .shape, .shape.c2 { fill: var(--cat-privacy); }
+.node { cursor: pointer; }
+.node:focus { outline: none; }
+.node:focus-visible .shape, .node.sel .shape { stroke: var(--ink); stroke-width: 3px; }
+.node .hit { fill: transparent; }
+.label { fill: var(--ink); paint-order: stroke; stroke: var(--surface); stroke-width: 3.5px; stroke-linejoin: round; text-anchor: middle; pointer-events: none; font-family: var(--font); }
+.gtitle { fill: var(--ink-2); font-weight: 600; font-family: var(--font); pointer-events: none; }
+.gtitle.nofit { display: none; }
+.gline { stroke: var(--line); stroke-width: 1px; vector-effect: non-scaling-stroke; }
+.dim { opacity: .14; }
+.node, .link, .gtitle, .label { transition: opacity .15s; }
+@media (prefers-reduced-motion: reduce) { .node, .link, .gtitle, .label { transition: none; } }
+
+.legend { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; padding: 8px 14px; border-top: 1px solid var(--line); font-size: 12px; color: var(--ink-2); }
+.legend .row { display: flex; align-items: center; gap: 6px; }
+.legend svg { width: 22px; height: 14px; flex: none; overflow: visible; }
+.legend .k { fill: var(--ink-2); stroke: var(--surface); stroke-width: 1.5px; }
+.legend .ln { stroke: var(--edge); stroke-width: 1.6px; }
+.zoombtns { position: absolute; right: 12px; top: 12px; display: grid; gap: 6px; }
+.zoombtns button { width: 34px; height: 34px; border: 1px solid var(--line); background: var(--surface); border-radius: 8px; cursor: pointer; font-size: 17px; line-height: 1; }
+.zoombtns button:hover { background: var(--wash); }
+.note { padding: 8px 14px; min-height: 36px; font-size: 12.5px; line-height: 1.6; color: var(--ink-2); border-bottom: 1px solid var(--line); }
+.note button { border: 0; background: none; padding: 0; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; color: var(--ink); }
+.tip { position: absolute; pointer-events: none; z-index: 5; background: var(--ink); color: var(--bg); border-radius: 8px; padding: 6px 10px; font-size: 12.5px; max-width: 280px; box-shadow: 0 4px 16px rgba(0,0,0,.2); }
+.tip b { font-weight: 650; } .tip .sub { opacity: .78; display: block; }
+
+/* 面板 */
+aside h2 { margin: 0 0 4px; font-size: 18px; font-weight: 650; text-wrap: balance; }
+aside h3 { margin: 22px 0 8px; font-size: 12px; font-weight: 650; color: var(--ink-2); letter-spacing: .06em; }
+.tags { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 0; }
+.tag { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; border: 1px solid var(--line); background: var(--surface); border-radius: 6px; padding: 1px 8px; }
+.muted { color: var(--ink-2); }
+.small { font-size: 12.5px; }
+.rel { display: flex; flex-wrap: wrap; gap: 6px; }
+.relbtn { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--line); background: var(--surface); border-radius: 8px; padding: 3px 10px 3px 8px; cursor: pointer; text-align: left; }
+.relbtn:hover { background: var(--wash); }
+.relbtn svg { width: 12px; height: 12px; flex: none; }
+.relgroup { margin: 0 0 10px; }
+.relgroup .rl { font-size: 12px; color: var(--ink-2); margin-bottom: 4px; }
+.ev { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin: 0 0 8px; }
+.ev .meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; font-size: 12px; color: var(--ink-2); }
+.ev .subj { margin: 4px 0 2px; font-weight: 600; text-wrap: pretty; }
+.ev .who { font-size: 12.5px; color: var(--ink-2); }
+.ev details { margin-top: 6px; }
+.ev summary { cursor: pointer; font-size: 12.5px; color: var(--ink-2); }
+.ev pre { white-space: pre-wrap; word-break: break-word; font: 12.5px/1.65 var(--font); margin: 8px 0 0; max-height: 260px; overflow: auto; padding: 10px; background: var(--bg); border-radius: 8px; }
+.ev .src { display: inline-block; margin-top: 6px; font-size: 12.5px; }
+.badge { font-size: 11.5px; border: 1px solid var(--axis); border-radius: 4px; padding: 0 5px; color: var(--ink-2); }
+.catlbl { display: inline-flex; align-items: center; gap: 5px; color: var(--ink); }
+.list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.list button { width: 100%; text-align: left; border: 1px solid var(--line); background: var(--surface); border-radius: 10px; padding: 8px 12px; cursor: pointer; display: grid; gap: 1px; }
+.list button:hover { background: var(--wash); }
+.list .t { font-weight: 600; }
+.back { border: 0; background: none; color: var(--ink-2); cursor: pointer; padding: 0; margin: 0 0 8px; }
+.back:hover { color: var(--ink); }
+.callout { background: var(--warn-bg); color: var(--warn-ink); border-radius: 8px; padding: 8px 12px; font-size: 12.5px; margin-top: 14px; }
+.empty { color: var(--ink-2); padding: 18px 0; }
+.foot { margin-top: 22px; font-size: 12px; color: var(--ink-2); }
+.pills { display: flex; flex-wrap: wrap; gap: 6px; }
+.pills button { border: 1px solid var(--line); background: var(--surface); border-radius: 999px; padding: 2px 10px; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; }
+.pills button:hover { background: var(--wash); }
+
+/* 表格 */
+table { border-collapse: collapse; width: 100%; font-size: 13px; }
+thead th { position: sticky; top: 0; background: var(--surface); text-align: left; padding: 10px 10px; border-bottom: 1px solid var(--axis); color: var(--ink-2); font-weight: 600; white-space: nowrap; }
+thead th button { border: 0; background: none; font-weight: 600; color: inherit; cursor: pointer; padding: 0; }
+tbody td { padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+tbody tr:hover { background: var(--wash); }
+td.nowrap { white-space: nowrap; }
+td .rowbtn { border: 0; background: none; padding: 0; cursor: pointer; text-decoration: underline; text-decoration-color: var(--axis); text-underline-offset: 3px; text-align: left; }
+
+@media (max-width: 900px) {
+  main { grid-template-columns: 1fr; grid-template-rows: minmax(360px, 56vh) auto; overflow: auto; }
+  body { height: auto; min-height: 100%; } html { height: auto; }
+  aside { border-left: 0; border-top: 1px solid var(--line); }
+  .search { margin-left: 0; width: 100%; } .search input { width: 100%; }
+}
+</style>
+</head>
+<body>
+<header class="top">
+  <h1>資安事件關係圖譜</h1>
+  <div class="stats" id="stats"></div>
+  <div class="tabs" role="group" aria-label="檢視方式">
+    <button type="button" id="tabGraph" aria-pressed="true">圖譜</button>
+    <button type="button" id="tabTable" aria-pressed="false">表格</button>
+  </div>
+</header>
+
+<div class="filters" id="filters">
+  <div class="fgroup" id="catChips"><span class="lbl">事件分類</span></div>
+  <div class="fgroup" id="periodChips"><span class="lbl">期間</span></div>
+  <div class="fgroup"><button type="button" class="chip" id="singlesChip" aria-pressed="false"><span class="check">✓</span>顯示未發現關係企業的公司</button></div>
+  <div class="search"><input id="q" type="search" placeholder="搜尋企業名稱或股票代號" aria-label="搜尋企業名稱或股票代號" autocomplete="off"></div>
+</div>
+
+<main>
+  <section id="stage" aria-label="資安事件關係圖譜">
+    <div class="note" id="note"></div>
+    <div id="canvas">
+      <svg id="svg" role="group" aria-label="企業與關係企業的資安事件關係圖。同樣的資料也可在上方切換為表格檢視。"></svg>
+      <div class="zoombtns">
+        <button type="button" id="zin" aria-label="放大">+</button>
+        <button type="button" id="zout" aria-label="縮小">−</button>
+        <button type="button" id="zfit" aria-label="符合視窗" title="符合視窗">⤢</button>
+      </div>
+      <div class="tip" id="tip" hidden></div>
+    </div>
+    <div class="legend" id="legend"></div>
+  </section>
+  <aside id="panel" aria-live="polite"></aside>
+  <section id="tableView" hidden aria-label="事件表格"></section>
+</main>
+
+<script id="graph-data" type="application/json">/*__GRAPH_DATA__*/</script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/d3/7.9.0/d3.min.js"></script>
+<script>
+(() => {
+"use strict";
+if (!window.d3) {   // 圖表函式庫來自 CDN；離線或被擋時給出說明，而不是白畫面
+  document.getElementById("panel").textContent = "無法載入圖表函式庫（d3）。請確認網路連線後重新整理頁面。";
+  return;
+}
+const DATA = JSON.parse(document.getElementById("graph-data").textContent);
+const CATS = DATA.categories;                       // ["直接攻擊","委外供應鏈","個資外洩"]，顏色位置固定
+const CAT_IDX = Object.fromEntries(CATS.map((c, i) => [c, i]));
+const CAT_HELP = ["公司自己的系統被攻擊，說明中沒有提到個資外洩", "委外或合作的第三方出事、連帶受影響，說明中沒有提到個資外洩", "個資外洩、疑似外洩或未經授權存取（含第三方廠商造成者；廠商關係以虛線呈現）"];
+const NODE = new Map(DATA.nodes.map((n) => [n.id, n]));
+const EV = DATA.events;
+const ASOF = DATA.asOf;
+const $ = (id) => document.getElementById(id);
+const SVGNS = "http://www.w3.org/2000/svg";
+
+/* ---------- 小工具 ---------- */
+function h(tag, attrs, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v == null || v === false) continue;
+    if (k === "class") el.className = v; else if (k.startsWith("on")) el.addEventListener(k.slice(2), v); else el.setAttribute(k, v === true ? "" : v);
+  }
+  for (const k of kids.flat()) if (k != null && k !== false) el.append(k.nodeType ? k : document.createTextNode(String(k)));
+  return el;
+}
+function s(tag, attrs, ...kids) {
+  const el = document.createElementNS(SVGNS, tag);
+  for (const [k, v] of Object.entries(attrs || {})) if (v != null) el.setAttribute(k, v);
+  for (const k of kids) if (k != null) el.append(k.nodeType ? k : document.createTextNode(String(k)));
+  return el;
+}
+const safeUrl = (u) => (typeof u === "string" && /^https:\/\/mopsov\.twse\.com\.tw\//.test(u) ? u : "");
+const fmtDate = (d) => d.replace(/-/g, "/");
+const typeLabel = (n) => n.type === "listed" ? (n.isVendor ? `上市櫃公司 ${n.code}・第三方廠商` : `上市櫃公司 ${n.code}`) : n.type === "sub" ? "子公司／關係企業" : "第三方廠商";
+const sortNew = (a, b) => (b.date + b.time).localeCompare(a.date + a.time);
+/* 大小＝重訊則數；本身沒有重訊的廠商，改用「牽連企業數」 */
+const radius = (n) => Math.min(26, 8 + 3.4 * Math.sqrt(n.events.length || adj.get(n.id).length || 1) + (n.isVendor ? 2 : 0));
+function shapeIcon(n, size = 12) {
+  const c = `c${CAT_IDX[n.category] ?? 0}`;
+  const svg = s("svg", { viewBox: "-7 -7 14 14", width: size, height: size, "aria-hidden": "true" });
+  let el;
+  if (n.type === "sub") el = s("rect", { x: -5.5, y: -5.5, width: 11, height: 11, rx: 2.5 });
+  else if (n.type === "vendor" || n.isVendor) el = s("polygon", { points: "0,-7 7,0 0,7 -7,0" });
+  else el = s("circle", { r: 6 });
+  el.setAttribute("class", `shape ${c}`); svg.append(el); return svg;
+}
+
+/* ---------- 狀態與篩選 ---------- */
+const S = { view: "graph", cats: new Set(CATS), days: 0, singles: false, q: "", sel: null, group: null, sort: { key: "date", dir: -1 } };
+const minDate = () => {
+  if (!S.days) return "";
+  const d = new Date(ASOF + "T00:00:00Z"); d.setUTCDate(d.getUTCDate() - S.days);
+  return d.toISOString().slice(0, 10);
+};
+const evOk = (e) => S.cats.has(e.category) && e.date >= minDate();
+const nodeEvents = (n) => n.events.map((i) => EV[i]).filter(evOk).sort(sortNew);
+
+/* 鄰接 */
+const adj = new Map(DATA.nodes.map((n) => [n.id, []]));
+for (const l of DATA.links) { adj.get(l.source).push({ id: l.target, type: l.type, role: "out" }); adj.get(l.target).push({ id: l.source, type: l.type, role: "in" }); }
+const degree = (id) => adj.get(id).length;
+
+/* 連通群組 */
+const comps = [];
+const compOf = new Map();
+for (const n of DATA.nodes) {
+  if (compOf.has(n.id)) continue;
+  const c = { id: comps.length, nodes: [] };
+  const stack = [n.id]; compOf.set(n.id, c);
+  while (stack.length) { const u = stack.pop(); c.nodes.push(NODE.get(u)); for (const v of adj.get(u)) if (!compOf.has(v.id)) { compOf.set(v.id, c); stack.push(v.id); } }
+  comps.push(c);
+}
+for (const c of comps) {
+  c.size = c.nodes.length;
+  c.hub = c.nodes.slice().sort((a, b) => degree(b.id) - degree(a.id) || b.events.length - a.events.length)[0];
+  c.title = c.size === 1 ? "" : c.hub.isVendor ? `${c.hub.vendorName || c.hub.name} 供應鏈` : `${c.hub.name} 及關係企業`;
+  c.evIds = new Set(c.nodes.flatMap((n) => n.events));
+}
+const isolated = comps.filter((c) => c.size === 1).map((c) => c.nodes[0]);
+const groups = comps.filter((c) => c.size > 1);
+
+/* 可見性：節點有符合篩選的事件才顯示；無自身事件的廠商／子公司，鄰居有顯示就顯示 */
+let VIS = new Set(), VLINK = [];
+function computeVisible() {
+  const active = new Set(DATA.nodes.filter((n) => n.events.some((i) => evOk(EV[i]))).map((n) => n.id));
+  VIS = new Set(active);
+  // 本身沒有重訊的節點、以及廠商：只要有關係企業在範圍內，就保留（否則客戶會失去與廠商的連線）
+  for (const n of DATA.nodes) if ((!n.events.length || n.isVendor) && adj.get(n.id).some((x) => active.has(x.id))) VIS.add(n.id);
+  const forced = new Set([S.sel].filter(Boolean));
+  for (const n of DATA.nodes) {
+    const single = compOf.get(n.id).size === 1;
+    if (single && !S.singles && !forced.has(n.id)) VIS.delete(n.id);
+  }
+  VLINK = layoutLinks.filter((l) => VIS.has(l.source.id) && VIS.has(l.target.id));
+}
+
+/* ---------- 版面（每個群組各做一次力導向，再由左而右、由上而下排版） ---------- */
+const LABEL_W = (n) => Math.max(34, n.name.length * 12.5);
+const layoutLinks = DATA.links.map((l) => ({ ...l }));
+const GROUP_BOX = new Map();   // comp.id -> {x,y,w,h}
+let CONTENT = { w: 1200, h: 800 };
+function layout() {
+  const byComp = new Map(comps.map((c) => [c.id, []]));
+  for (const l of layoutLinks) byComp.get(compOf.get(l.source).id).push(l);
+  for (const n of DATA.nodes) n.r = radius(n);
+  const boxes = [];
+  for (const c of groups) {
+    const links = byComp.get(c.id);
+    const ids = new Set(c.nodes.map((n) => n.id));
+    const sim = d3.forceSimulation(c.nodes)
+      .force("link", d3.forceLink(links).id((d) => d.id).distance((l) => (l.type === "vendor" ? 120 : 82)).strength(0.7))
+      .force("charge", d3.forceManyBody().strength(-520))
+      .force("collide", d3.forceCollide((d) => d.r + 20).iterations(2))
+      .force("x", d3.forceX().strength(0.045)).force("y", d3.forceY().strength(0.045)).stop();
+    for (let i = 0; i < 420; i++) sim.tick();
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const n of c.nodes) {
+      const hw = Math.max(n.r, LABEL_W(n) / 2);
+      x0 = Math.min(x0, n.x - hw); x1 = Math.max(x1, n.x + hw);
+      y0 = Math.min(y0, n.y - n.r); y1 = Math.max(y1, n.y + n.r + 22);
+    }
+    boxes.push({ c, x0, y0, w: x1 - x0, h: y1 - y0 + 30 });
+  }
+  boxes.sort((a, b) => b.h - a.h || b.w - a.w);
+  // 每列最大寬度：讓整體排出來的長寬比接近舞台，放大比例才不會被浪費
+  const GAP = 44, st = stageSize(), aspect = Math.max(1, st.w / Math.max(1, st.h));
+  const area = boxes.reduce((t, b) => t + (b.w + GAP) * (b.h + GAP), 0);
+  const MAXW = Math.max(Math.max(...boxes.map((b) => b.w)), Math.sqrt(area * aspect) * 1.12);
+  let cx = 0, cy = 0, rowH = 0, usedW = 0;
+  for (const b of boxes) {
+    if (cx > 0 && cx + b.w > MAXW) { cx = 0; cy += rowH + GAP; rowH = 0; }
+    const dx = cx - b.x0, dy = cy + 30 - b.y0;
+    for (const n of b.c.nodes) { n.x += dx; n.y += dy; }
+    GROUP_BOX.set(b.c.id, { x: cx, y: cy, w: b.w, h: b.h });
+    cx += b.w + GAP; rowH = Math.max(rowH, b.h); usedW = Math.max(usedW, cx - GAP);
+  }
+  let bottom = cy + rowH;
+  // 單一事件企業：整齊的格狀區
+  const sorted = isolated.slice().sort((a, b) => CAT_IDX[a.category] - CAT_IDX[b.category] || sortNew(EV[a.events[0]], EV[b.events[0]]));
+  const cellW = 104, cellH = 66, cols = Math.max(4, Math.floor(Math.max(usedW, 760) / cellW));
+  const gy = bottom + 110;
+  sorted.forEach((n, i) => { n.x = (i % cols) * cellW + cellW / 2; n.y = gy + Math.floor(i / cols) * cellH; });
+  GROUP_BOX.set("singles", { x: 0, y: gy - 46, w: cols * cellW, h: Math.ceil(sorted.length / cols) * cellH + 30 });
+  CONTENT = { w: Math.max(usedW, cols * cellW), h: gy + Math.ceil(sorted.length / cols) * cellH, groupsBottom: bottom, usedW };
+}
+
+/* ---------- 繪製 ---------- */
+const svg = d3.select("#svg");
+const root = svg.append("g");
+const gGroups = root.append("g"), gLinks = root.append("g"), gNodes = root.append("g");
+let K = 1;
+const nodeSel = new Map(), linkEls = [];
+
+function build() {
+  // 群組標題與分隔線
+  for (const c of groups) {
+    if (c.size < 4) continue;                         // 小群組很窄，標題會互相重疊；它們由節點名稱與右側清單辨識
+    const b = GROUP_BOX.get(c.id);
+    const t = s("text", { class: "gtitle", x: b.x, y: b.y + 6, "data-comp": c.id });
+    t.append(c.title, s("tspan", { "font-weight": 400 }, `　${c.size} 家・${c.evIds.size} 則`));
+    gGroups.node().append(t);
+  }
+  const st = GROUP_BOX.get("singles");
+  const sg = s("g", { id: "singlesBlock" });
+  sg.append(s("line", { class: "gline", x1: st.x, x2: st.x + st.w, y1: st.y, y2: st.y }));
+  sg.append(s("text", { class: "gtitle", x: st.x, y: st.y + 24 }, `未發現關係企業的公司（${isolated.length} 家：重訊沒有提到子公司或共同廠商）`));
+  gGroups.node().append(sg);
+
+  // 關係線
+  for (const l of layoutLinks) {
+    const g = s("g");
+    const line = s("line", { class: `link ${l.type}` });
+    const hit = s("line", { class: "link-hit" });
+    g.append(line, hit); gLinks.node().append(g);
+    linkEls.push({ l, g, line, hit });
+    hit.addEventListener("pointermove", (e) => showTip(e, linkTip(l)));
+    hit.addEventListener("pointerleave", hideTip);
+  }
+  // 節點
+  for (const n of DATA.nodes) {
+    const c = `c${CAT_IDX[n.category] ?? 0}`;
+    const g = s("g", { class: `node ${c}`, tabindex: 0, role: "button", "aria-label": `${n.name}，${typeLabel(n)}，${n.events.length} 則重訊` });
+    const r = n.r;
+    let shape;
+    if (n.type === "sub") shape = s("rect", { class: "shape", x: -r * 0.9, y: -r * 0.9, width: r * 1.8, height: r * 1.8, rx: r * 0.28 });
+    else if (n.type === "vendor" || n.isVendor) shape = s("polygon", { class: "shape", points: `0,${-r * 1.25} ${r * 1.25},0 0,${r * 1.25} ${-r * 1.25},0` });
+    else shape = s("circle", { class: "shape", r });
+    const hit = s("circle", { class: "hit", r: Math.max(r + 8, 14) });   // 命中範圍大於圖形
+    const label = s("text", { class: "label", y: r + 14 }, n.name);
+    g.append(hit, shape, label); gNodes.node().append(g);
+    nodeSel.set(n.id, { n, g, label });
+    g.addEventListener("click", (e) => { e.stopPropagation(); select(n.id); });
+    g.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); select(n.id); } });
+    g.addEventListener("pointermove", (e) => showTip(e, nodeTip(n)));
+    g.addEventListener("pointerleave", hideTip);
+    g.addEventListener("focus", () => showTipAt(g, nodeTip(n)));
+    g.addEventListener("blur", hideTip);
+  }
+}
+
+/* 拖曳節點（座標以節點容器為準，所以縮放後仍然正確） */
+function enableDrag() {
+  const drag = d3.drag()
+    .container(() => gNodes.node())
+    .subject(function (e) { const id = [...nodeSel.entries()].find(([, v]) => v.g === this)?.[0]; const n = NODE.get(id); return n ? { x: n.x, y: n.y, n } : null; })
+    .on("start", () => hideTip())
+    .on("drag", (e) => { e.subject.n.x = e.x; e.subject.n.y = e.y; position(); queueDeclutter(); });
+  d3.selectAll(".node").call(drag);
+}
+
+function position() {
+  for (const { n, g } of nodeSel.values()) g.setAttribute("transform", `translate(${n.x},${n.y})`);
+  for (const { l, line, hit } of linkEls) for (const el of [line, hit]) { el.setAttribute("x1", l.source.x); el.setAttribute("y1", l.source.y); el.setAttribute("x2", l.target.x); el.setAttribute("y2", l.target.y); }
+}
+
+/* 依篩選與選取更新外觀 */
+function refresh() {
+  computeVisible();
+  const focus = focusSet();
+  for (const { n, g } of nodeSel.values()) {
+    g.style.display = VIS.has(n.id) ? "" : "none";
+    g.classList.toggle("sel", S.sel === n.id);
+    g.classList.toggle("dim", !!focus && !focus.has(n.id));
+  }
+  const vlinks = new Set(VLINK);
+  for (const { l, g } of linkEls) {
+    g.style.display = vlinks.has(l) ? "" : "none";
+    const both = focus && focus.has(l.source.id) && focus.has(l.target.id);
+    g.classList.toggle("dim", !!focus && !(both && (!S.sel || S.sel === l.source.id || S.sel === l.target.id)));
+  }
+  for (const t of gGroups.node().querySelectorAll("[data-comp]")) {
+    const c = comps[+t.dataset.comp];
+    const vn = c.nodes.filter((n) => VIS.has(n.id)).length;
+    t.style.display = vn ? "" : "none";
+    t.classList.toggle("dim", !!focus && !c.nodes.some((n) => focus.has(n.id)));
+    t.querySelector("tspan").textContent = `　${vn} 家・${[...c.evIds].filter((i) => evOk(EV[i])).length} 則`;   // 隨篩選更新
+  }
+  $("singlesBlock").style.display = (S.singles || (S.sel && compOf.get(S.sel).size === 1)) && isolated.some((n) => VIS.has(n.id)) ? "" : "none";
+  applyLabelScale();
+  renderStats(); renderNote(); renderPanel();
+  if (S.view === "table") renderTable();
+}
+function searchHits() {
+  const q = S.q.trim().toLowerCase();
+  return q ? DATA.nodes.filter((n) => (n.name + " " + (n.code || "") + " " + (n.fullName || "")).toLowerCase().includes(q)) : [];
+}
+/* 目前要強調的節點：選取的企業＋它的關係企業／整個群組／搜尋結果；其餘淡化。沒有要強調的就回傳 null */
+function focusSet() {
+  if (S.group != null) return new Set(comps[S.group].nodes.map((n) => n.id));
+  if (S.sel) { const f = new Set([S.sel]); for (const x of adj.get(S.sel)) f.add(x.id); return f; }
+  const hits = searchHits();
+  return hits.length ? new Set(hits.map((n) => n.id)) : null;
+}
+/* 標籤與群組標題維持固定的螢幕字級（不隨縮放變大變小） */
+function applyLabelScale() {
+  for (const { n, label } of nodeSel.values()) {
+    label.style.fontSize = 12.5 / K + "px";
+    label.style.strokeWidth = 3.5 / K + "px";
+    label.setAttribute("y", n.r + (12.5 * 0.95 + 3) / K);
+  }
+  for (const t of gGroups.node().querySelectorAll(".gtitle")) t.style.fontSize = 14 / K + "px";
+  // 群組標題：放得下就顯示「名稱＋家數」，只放得下名稱就省略家數，都放不下就先隱藏（放大後再出現）
+  for (const t of gGroups.node().querySelectorAll("[data-comp]")) {
+    const c = comps[+t.dataset.comp], bw = GROUP_BOX.get(c.id).w * K + 6, sp = t.querySelector("tspan");
+    const wShort = textW(c.title, 14);
+    sp.style.display = wShort + textW(sp.textContent, 14) <= bw ? "" : "none";
+    t.classList.toggle("nofit", wShort > bw);
+  }
+  declutter();
+}
+/* 標籤避讓：依重要性（選取＞關係企業＞重訊多＞關係多）逐一放置，會與其他標籤或節點重疊的就先隱藏；放大後空間變多，名字就會陸續出現 */
+let dq = false;
+function queueDeclutter() { if (dq) return; dq = true; requestAnimationFrame(() => { dq = false; declutter(); }); }
+const textW = (str, fs) => { let w = 0; for (const ch of str) w += ch.charCodeAt(0) > 255 ? fs : fs * 0.58; return w; };
+function declutter() {
+  const t = d3.zoomTransform(svg.node());
+  const focus = focusSet(), fs = 12.5;
+  const vis = [...nodeSel.values()].filter(({ n }) => VIS.has(n.id));
+  const rr = (n) => n.r * t.k * (n.isVendor ? 1.25 : 1);
+  const shapes = vis.map(({ n }) => ({ id: n.id, x1: t.applyX(n.x) - rr(n), x2: t.applyX(n.x) + rr(n), y1: t.applyY(n.y) - rr(n), y2: t.applyY(n.y) + rr(n) }));
+  const score = (n) => (S.sel === n.id ? 1e6 : 0) + (focus && focus.has(n.id) ? 1e5 : 0) + n.events.length * 10 + degree(n.id);
+  const hit = (a, b) => a.x1 < b.x2 && a.x2 > b.x1 && a.y1 < b.y2 && a.y2 > b.y1;
+  const placed = [];
+  for (const { n, label } of vis.slice().sort((a, b) => score(b.n) - score(a.n))) {
+    const w = textW(n.name, fs) + 8, sx = t.applyX(n.x), sy = t.applyY(n.y) + rr(n);
+    const box = { x1: sx - w / 2, x2: sx + w / 2, y1: sy + 1, y2: sy + fs + 5 };
+    const show = S.sel === n.id || !(shapes.some((b) => b.id !== n.id && hit(box, b)) || placed.some((b) => hit(box, b)));
+    label.style.display = show ? "" : "none";
+    if (show) placed.push(box);
+  }
+  for (const { n, label } of nodeSel.values()) if (!VIS.has(n.id)) label.style.display = "none";
+}
+
+/* ---------- 縮放 ---------- */
+const zoom = d3.zoom().scaleExtent([0.18, 4]).on("zoom", (e) => {
+  root.attr("transform", e.transform);
+  const old = K; K = e.transform.k;
+  if (Math.abs(Math.log(K / old)) > 0.001) applyLabelScale(); else queueDeclutter();
+});
+svg.call(zoom).on("dblclick.zoom", null);
+svg.on("click", () => { if (S.sel || S.group != null) { S.sel = null; S.group = null; refresh(); } });
+function stageSize() { const r = $("svg").getBoundingClientRect(); return { w: r.width, h: r.height }; }
+function bboxOf(nodes, pad = 50) {
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const n of nodes) { const hw = Math.max(n.r, LABEL_W(n) / 2); x0 = Math.min(x0, n.x - hw); x1 = Math.max(x1, n.x + hw); y0 = Math.min(y0, n.y - n.r - 18); y1 = Math.max(y1, n.y + n.r + 26); }
+  return { x0: x0 - pad, y0: y0 - pad, x1: x1 + pad, y1: y1 + pad };
+}
+function zoomToBox(b, maxK = 1.4, animate = true) {
+  const { w, h } = stageSize();
+  const aw = w - 56;                                   // 右側留給縮放按鈕
+  const k = Math.max(0.18, Math.min(maxK, Math.min(aw / (b.x1 - b.x0), h / (b.y1 - b.y0))));
+  const t = d3.zoomIdentity.translate(aw / 2 - k * (b.x0 + b.x1) / 2, h / 2 - k * (b.y0 + b.y1) / 2).scale(k);
+  const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  (animate && !reduce ? svg.transition().duration(450) : svg).call(zoom.transform, t);
+}
+function fit(animate = false) {
+  computeVisible();
+  const nodes = DATA.nodes.filter((n) => VIS.has(n.id));
+  if (!nodes.length) return;
+  const b = bboxOf(nodes, 40);
+  const { w, h } = stageSize();
+  // 圖形寬於高時以寬度為準；上限 1，避免只有少數節點時被放得過大
+  zoomToBox(b, 1, animate);
+}
+$("zin").onclick = () => svg.transition().duration(200).call(zoom.scaleBy, 1.4);
+$("zout").onclick = () => svg.transition().duration(200).call(zoom.scaleBy, 1 / 1.4);
+$("zfit").onclick = () => { S.sel = null; S.group = null; refresh(); fit(true); };
+
+/* ---------- 提示框 ---------- */
+const tip = $("tip");
+function nodeTip(n) {
+  const evs = nodeEvents(n);
+  const latest = evs[0];
+  return [h("b", {}, n.name), h("span", { class: "sub" }, typeLabel(n)),
+    h("span", { class: "sub" }, n.events.length ? `${evs.length} 則重訊${latest ? `・最近 ${fmtDate(latest.date)}` : ""}` : `牽連 ${adj.get(n.id).filter((x) => x.type === "vendor").length} 家企業`)];
+}
+function linkTip(l) {
+  const a = l.source, b = l.target;
+  const txt = l.type === "subsidiary" ? `${a.name} → ${b.name}：子公司` : `${a.name} → ${b.name}：委外廠商（${b.name} 的服務廠商出事）`;
+  return [h("span", {}, l.type === "subsidiary" ? [h("b", {}, a.name), " 的子公司是 ", h("b", {}, b.name)] : [h("b", {}, b.name), " 的委外廠商 ", h("b", {}, a.name), " 發生資安事件"]), h("span", { class: "sub" }, "依重訊文字抽取")];
+}
+function showTip(e, kids) {
+  tip.replaceChildren(...kids); tip.hidden = false;
+  const r = $("canvas").getBoundingClientRect();
+  let x = e.clientX - r.left + 14, y = e.clientY - r.top + 14;
+  const tw = tip.offsetWidth, th = tip.offsetHeight;
+  if (x + tw > r.width - 8) x = e.clientX - r.left - tw - 14;
+  if (y + th > r.height - 8) y = e.clientY - r.top - th - 14;
+  tip.style.left = Math.max(8, x) + "px"; tip.style.top = Math.max(8, y) + "px";
+}
+function showTipAt(g, kids) { const r = g.getBoundingClientRect(); showTip({ clientX: r.right, clientY: r.top }, kids); }
+function hideTip() { tip.hidden = true; }
+
+/* ---------- 選取與面板 ---------- */
+function select(id) {
+  S.sel = id; S.group = null; S.q = ""; $("q").value = "";
+  refresh();
+  const n = NODE.get(id);
+  if (!VIS.has(id)) return;
+  const near = [n, ...adj.get(id).map((x) => NODE.get(x.id)).filter((m) => VIS.has(m.id))];
+  zoomToBox(bboxOf(near, 70), 1.25);
+}
+/* 顯示／隱藏「未發現關係企業的公司」。顯示時直接放大到那一區，名字才看得清楚 */
+function toggleSingles(on) {
+  S.singles = on; S.sel = null; S.group = null; syncChips(); refresh();
+  const nodes = isolated.filter((n) => VIS.has(n.id));
+  if (on && nodes.length) zoomToBox(bboxOf(nodes, 50), 1.3); else fit(true);
+}
+function focusGroup(c) {
+  S.sel = null; S.group = c.id; refresh();
+  zoomToBox(bboxOf(c.nodes.filter((n) => VIS.has(n.id)), 60), 1.2);
+}
+
+function catLabel(cat) { return h("span", { class: "catlbl" }, h("span", { class: `sw c${CAT_IDX[cat]}` }), cat); }
+function evCard(e, forNode) {
+  const aff = e.affected.filter((id) => id !== e.announcer).map((id) => NODE.get(id)).filter(Boolean);
+  const ann = NODE.get(e.announcer);
+  const who = [];
+  if (aff.length) who.push(`由 ${ann.name} 代為公告，受影響：${aff.map((n) => n.name).join("、")}`);
+  else if (forNode && forNode.id !== e.announcer) who.push(`發言公司：${ann.name}`);
+  if (e.groupWide) who.push("說明為「本公司及子公司」，未具名子公司");
+  const vend = e.vendors.map((v) => DATA.nodes.find((n) => n.vendorId === v)?.name).filter(Boolean);
+  const url = safeUrl(e.url);
+  return h("article", { class: "ev" },
+    h("div", { class: "meta" }, h("span", {}, `${fmtDate(e.date)} ${e.time}`), catLabel(e.category), e.follow ? h("span", { class: "badge" }, "後續說明") : null, e.clause ? h("span", {}, e.clause) : null),
+    h("div", { class: "subj" }, e.subject),
+    who.length ? h("div", { class: "who" }, who.join("；")) : null,
+    vend.length ? h("div", { class: "who" }, `說明點名的廠商：${vend.join("、")}`) : null,
+    e.desc ? h("details", {}, h("summary", {}, "展開說明全文"), h("pre", {}, e.desc)) : null,
+    url ? h("a", { class: "src", href: url, target: "_blank", rel: "noopener noreferrer" }, "到公開資訊觀測站看原文 ↗") : null);
+}
+function relBtn(n) { return h("button", { type: "button", class: "relbtn", onclick: () => select(n.id) }, shapeIcon(n), n.name); }
+function relGroup(label, nodes) { return nodes.length ? h("div", { class: "relgroup" }, h("div", { class: "rl" }, `${label}（${nodes.length}）`), h("div", { class: "rel" }, nodes.map(relBtn))) : null; }
+
+function renderPanel() {
+  const p = $("panel");
+  p.replaceChildren();
+  if (S.sel) return renderDetail(p, NODE.get(S.sel));
+  if (S.group != null) return renderGroup(p, comps[S.group]);
+  if (S.q.trim()) return renderSearch(p);
+  renderOverview(p);
+}
+function renderOverview(p) {
+  const evs = EV.filter(evOk);
+  p.append(h("h2", {}, "怎麼讀這張圖"),
+    h("p", { class: "muted small" }, "每個圓點、方塊或菱形是一個企業，顏色代表事件分類。有線相連的，是重訊文字裡寫到的關係：實線是母子公司，虛線是第三方廠商與受它影響的客戶。點任何一個，面板會列出它與關係企業的所有重訊。"));
+  p.append(h("h3", {}, "有關係企業的群組"));
+  const list = h("ul", { class: "list" });
+  const items = groups.map((c) => ({ c, n: [...c.evIds].filter((i) => evOk(EV[i])).length })).filter((x) => x.n > 0).sort((a, b) => b.n - a.n || b.c.size - a.c.size);
+  for (const { c, n } of items) list.append(h("li", {}, h("button", { type: "button", onclick: () => focusGroup(c) }, h("span", { class: "t" }, c.title), h("span", { class: "muted small" }, `${c.size} 家企業・${n} 則重訊`))));
+  p.append(items.length ? list : h("div", { class: "empty" }, "目前篩選條件下沒有群組。"));
+  const singles = isolated.filter((n) => nodeEvents(n).length);
+  p.append(h("h3", {}, `未發現關係企業的公司（${singles.length} 家）`),
+    h("div", { class: "pills" }, singles.sort((a, b) => sortNew(EV[a.events[0]], EV[b.events[0]])).map((n) => h("button", { type: "button", onclick: () => select(n.id) }, h("span", { class: `sw c${CAT_IDX[n.category]}` }), n.name))));
+  p.append(h("p", { class: "foot" }, `資料來源：公開資訊觀測站重大訊息，涵蓋至 ${fmtDate(ASOF)}。關係由重訊主旨與說明自動抽取，可能有誤或遺漏，請以原文為準。`));
+}
+function renderGroup(p, c) {
+  p.append(h("button", { type: "button", class: "back", onclick: () => { S.group = null; refresh(); fit(true); } }, "← 回到總覽"));
+  p.append(h("h2", {}, c.title), h("p", { class: "muted small" }, `${c.size} 家企業共 ${[...c.evIds].filter((i) => evOk(EV[i])).length} 則重訊。`));
+  p.append(h("h3", {}, "群組成員"));
+  const mem = h("ul", { class: "list" });
+  for (const n of c.nodes.slice().sort((a, b) => nodeEvents(b).length - nodeEvents(a).length)) {
+    const k = nodeEvents(n).length;
+    mem.append(h("li", {}, h("button", { type: "button", onclick: () => select(n.id) }, h("span", { class: "t", style: "display:inline-flex;align-items:center;gap:6px" }, shapeIcon(n), n.name), h("span", { class: "muted small" }, `${typeLabel(n)}・${n.events.length ? `${k} 則重訊` : "本身無重訊（因關係企業受影響）"}`))));
+  }
+  p.append(mem);
+}
+function renderSearch(p) {
+  const hits = searchHits();
+  p.append(h("h2", {}, `搜尋「${S.q.trim()}」`), h("p", { class: "muted small" }, `${hits.length} 個符合的企業`));
+  const ul = h("ul", { class: "list" });
+  for (const n of hits.slice(0, 40)) ul.append(h("li", {}, h("button", { type: "button", onclick: () => select(n.id) }, h("span", { class: "t", style: "display:inline-flex;align-items:center;gap:6px" }, shapeIcon(n), n.name), h("span", { class: "muted small" }, `${typeLabel(n)}・${n.events.length} 則重訊`))));
+  p.append(hits.length ? ul : h("div", { class: "empty" }, "找不到符合的企業。試試股票代號或較短的名稱。"));
+}
+function renderDetail(p, n) {
+  p.append(h("button", { type: "button", class: "back", onclick: () => { S.sel = null; refresh(); fit(true); } }, "← 回到總覽"));
+  p.append(h("h2", {}, n.name));
+  if (n.fullName && n.fullName !== n.name) p.append(h("div", { class: "muted small" }, n.fullName));
+  p.append(h("div", { class: "tags" }, h("span", { class: "tag" }, shapeIcon(n), typeLabel(n)), h("span", { class: "tag" }, h("span", { class: `sw c${CAT_IDX[n.category]}` }), `主要分類：${n.category}`)));
+
+  // 關係
+  const rel = (type, role) => adj.get(n.id).filter((x) => x.type === type && x.role === role).map((x) => NODE.get(x.id));
+  const parents = rel("subsidiary", "in"), subs = rel("subsidiary", "out"), vendors = rel("vendor", "in"), clients = rel("vendor", "out");
+  const relBlock = [relGroup("母公司", parents), relGroup("子公司／關係企業", subs), relGroup("委外廠商（其服務出事而受影響）", vendors), relGroup("受此廠商影響的企業", clients)].filter(Boolean);
+  if (relBlock.length) p.append(h("h3", {}, "關係企業"), ...relBlock);
+  else p.append(h("p", { class: "muted small" }, "重訊文字沒有提到這家企業的子公司或共同廠商，因此沒有關係線。"));
+
+  // 自身重訊
+  const own = nodeEvents(n);
+  if (n.isVendor) {
+    const cl = EV.filter((e) => e.vendors.includes(n.vendorId) && evOk(e)).sort(sortNew);
+    if (own.length) { p.append(h("h3", {}, `${n.name} 自己的重訊（${own.length}）`), ...own.map((e) => evCard(e, n))); }
+    p.append(h("h3", {}, `客戶因它而發布的重訊（${cl.length}）`), ...(cl.length ? cl.map((e) => evCard(e, n)) : [h("div", { class: "empty" }, "目前篩選條件下沒有。")]));
+  } else {
+    p.append(h("h3", {}, `重訊（${own.length}${own.length !== n.events.length ? `／全部 ${n.events.length}` : ""}）`), ...(own.length ? own.map((e) => evCard(e, n)) : [h("div", { class: "empty" }, "目前篩選條件下沒有重訊。")]));
+  }
+  // 關係企業的重訊（一階鄰居）
+  const nb = [...new Set(adj.get(n.id).map((x) => x.id))].map((id) => NODE.get(id)).filter((m) => !m.isVendor || true);
+  const nbEvents = [];
+  for (const m of nb) for (const e of nodeEvents(m)) if (!own.includes(e) && !n.isVendor) nbEvents.push({ m, e });
+  const seen = new Set(), nbU = nbEvents.filter((x) => (seen.has(x.e.id) ? false : seen.add(x.e.id))).sort((a, b) => sortNew(a.e, b.e));
+  if (nbU.length) {
+    const d = h("details", { open: nbU.length <= 3 }, h("summary", { class: "small muted", style: "cursor:pointer;margin:14px 0 8px" }, `關係企業的重訊（${nbU.length}）`));
+    for (const { m, e } of nbU) d.append(h("div", {}, h("div", { class: "small muted", style: "margin:0 0 4px" }, `${m.name}（${typeLabel(m)}）`), evCard(e, n)));
+    p.append(d);
+  }
+  if (S.days || S.cats.size < CATS.length) p.append(h("div", { class: "callout" }, "已套用篩選，只顯示符合條件的重訊。"));
+}
+
+/* ---------- 頂列、篩選、提示 ---------- */
+function renderStats() {
+  const evs = EV.filter(evOk);
+  const comp = new Set(evs.map((e) => e.announcer));
+  const subs = DATA.nodes.filter((n) => n.type === "sub" && VIS.has(n.id)).length;
+  const vend = DATA.nodes.filter((n) => n.isVendor && VIS.has(n.id) && adj.get(n.id).some((x) => x.type === "vendor")).length;
+  $("stats").replaceChildren(h("b", {}, evs.length), " 則重訊・", h("b", {}, comp.size), " 家上市櫃公司・", h("b", {}, subs), " 家子公司・", h("b", {}, vend), " 家共同廠商　", h("span", {}, `資料至 ${fmtDate(ASOF)}`));
+}
+function renderNote() {
+  const hidden = isolated.filter((n) => nodeEvents(n).length).length;
+  const note = $("note");
+  note.replaceChildren();
+  if (S.view !== "graph") return;
+  if (!S.singles && hidden) note.append(`另有 ${hidden} 家公司在重訊中沒有提到子公司或共同廠商，未畫在圖上。`, h("button", { type: "button", onclick: () => toggleSingles(true) }, "全部顯示"), " 或用清單、搜尋找到它們。");
+  else note.append("滾輪縮放、拖曳平移；可拖動節點。點空白處取消選取。");
+}
+function buildFilters() {
+  const cc = $("catChips");
+  CATS.forEach((c, i) => {
+    const b = h("button", { type: "button", class: "chip", "aria-pressed": "true", title: CAT_HELP[i], "data-cat": c }, h("span", { class: "check" }, "✓"), h("span", { class: `sw c${i}` }), c);
+    b.onclick = () => { S.cats.has(c) ? S.cats.delete(c) : S.cats.add(c); if (!S.cats.size) S.cats = new Set(CATS); S.sel = null; S.group = null; syncChips(); refresh(); fit(true); };
+    cc.append(b);
+  });
+  const pc = $("periodChips");
+  [[0, "全部"], [90, "近 90 天"], [30, "近 30 天"]].forEach(([d, t]) => {
+    const b = h("button", { type: "button", class: "chip", "aria-pressed": String(d === 0), "data-days": d }, h("span", { class: "check" }, "✓"), t);
+    b.onclick = () => { S.days = d; S.sel = null; S.group = null; syncChips(); refresh(); fit(true); };
+    pc.append(b);
+  });
+  $("singlesChip").onclick = () => toggleSingles(!S.singles);
+  $("q").addEventListener("input", (e) => { S.q = e.target.value; S.sel = null; S.group = null; refresh(); });
+  $("q").addEventListener("keydown", (e) => {
+    if (e.key !== "Enter") return;
+    const hit = searchHits()[0];
+    if (hit) { if (S.view === "table") setView("graph"); select(hit.id); }
+  });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && (S.sel || S.group != null)) { S.sel = null; S.group = null; refresh(); } });
+}
+function syncChips() {
+  for (const b of document.querySelectorAll("[data-cat]")) b.setAttribute("aria-pressed", String(S.cats.has(b.dataset.cat)));
+  for (const b of document.querySelectorAll("[data-days]")) b.setAttribute("aria-pressed", String(+b.dataset.days === S.days));
+  $("singlesChip").setAttribute("aria-pressed", String(S.singles));
+}
+function buildLegend() {
+  const lg = $("legend");
+  const row = (icon, text) => h("div", { class: "row" }, icon, h("span", {}, text));
+  const mk = (kind) => { const sv = s("svg", { viewBox: "-11 -7 22 14" }); let el; if (kind === "c") el = s("circle", { r: 6 }); else if (kind === "r") el = s("rect", { x: -5.5, y: -5.5, width: 11, height: 11, rx: 2.5 }); else el = s("polygon", { points: "0,-7.5 7.5,0 0,7.5 -7.5,0" }); el.setAttribute("class", "k"); sv.append(el); return sv; };
+  const ln = (dash) => { const sv = s("svg", { viewBox: "0 -7 22 14" }); sv.append(s("line", { class: "ln", x1: 0, x2: 22, y1: 0, y2: 0, "stroke-dasharray": dash ? "5 4" : null })); return sv; };
+  lg.replaceChildren(row(mk("c"), "上市櫃公司"), row(mk("r"), "子公司／關係企業"), row(mk("d"), "第三方廠商"), row(ln(false), "母公司與子公司"), row(ln(true), "廠商與受影響的客戶"), h("div", { style: "margin-top:2px" }, "顏色：事件分類（見上方篩選）　大小：重訊則數（廠商為牽連企業數）"));
+}
+
+/* ---------- 表格檢視 ---------- */
+function renderTable() {
+  const tv = $("tableView");
+  const rows = EV.filter(evOk).slice();
+  const { key, dir } = S.sort;
+  const val = (e) => key === "date" ? e.date + e.time : key === "company" ? e.company : key === "category" ? CAT_IDX[e.category] : e.subject;
+  rows.sort((a, b) => (val(a) > val(b) ? 1 : val(a) < val(b) ? -1 : 0) * dir);
+  const th = (k, t) => h("th", { scope: "col", "aria-sort": key === k ? (dir > 0 ? "ascending" : "descending") : "none" }, h("button", { type: "button", onclick: () => { S.sort = { key: k, dir: S.sort.key === k ? -S.sort.dir : (k === "date" ? -1 : 1) }; renderTable(); } }, t + (key === k ? (dir > 0 ? " ▲" : " ▼") : "")));
+  const tb = h("tbody", {});
+  for (const e of rows) {
+    const ann = NODE.get(e.announcer);
+    const aff = e.affected.filter((id) => id !== e.announcer).map((id) => NODE.get(id).name);
+    const vend = e.vendors.map((v) => DATA.nodes.find((n) => n.vendorId === v)?.name).filter(Boolean);
+    const url = safeUrl(e.url);
+    tb.append(h("tr", {},
+      h("td", { class: "nowrap" }, `${fmtDate(e.date)} ${e.time}`),
+      h("td", { class: "nowrap" }, h("button", { type: "button", class: "rowbtn", onclick: () => { setView("graph"); select(e.announcer); } }, `${e.company}（${e.code}）`)),
+      h("td", {}, aff.join("、") || "—"),
+      h("td", { class: "nowrap" }, catLabel(e.category)),
+      h("td", {}, vend.join("、") || "—"),
+      h("td", {}, e.subject, e.follow ? h("span", { class: "badge", style: "margin-left:6px" }, "後續說明") : null),
+      h("td", { class: "nowrap" }, url ? h("a", { href: url, target: "_blank", rel: "noopener noreferrer" }, "原文 ↗") : "—")));
+  }
+  tv.replaceChildren(h("table", {}, h("caption", { class: "muted small", style: "text-align:left;padding:12px 10px;caption-side:top" }, `${rows.length} 則重訊。「受影響子公司」與「點名廠商」欄來自重訊文字的自動抽取。`),
+    h("thead", {}, h("tr", {}, th("date", "發言時間"), th("company", "發言公司"), h("th", {}, "受影響子公司"), th("category", "分類"), h("th", {}, "點名廠商"), th("subject", "主旨"), h("th", {}, "原文")) ), tb));
+}
+function setView(v) {
+  S.view = v;
+  $("tabGraph").setAttribute("aria-pressed", String(v === "graph")); $("tabTable").setAttribute("aria-pressed", String(v === "table"));
+  $("stage").hidden = v !== "graph"; $("panel").hidden = v !== "graph"; $("tableView").hidden = v !== "table";
+  if (v === "table") renderTable(); else { renderNote(); requestAnimationFrame(() => fit(false)); }
+}
+$("tabGraph").onclick = () => setView("graph");
+$("tabTable").onclick = () => setView("table");
+
+/* ---------- 啟動 ---------- */
+layout();
+build(); enableDrag(); position(); buildFilters(); buildLegend();
+refresh();
+fit(false);
+let rz; addEventListener("resize", () => { clearTimeout(rz); rz = setTimeout(() => { if (S.view === "graph" && !S.sel && S.group == null) fit(false); }, 200); });
+})();
+</script>
+</body>
+</html>

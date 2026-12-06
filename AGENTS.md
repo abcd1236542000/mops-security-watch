@@ -1,0 +1,102 @@
+# AGENTS.md
+
+This file provides guidance to coding agents (Claude Code, Codex, Cursor, Copilot, etc.) when working with code in this repository.
+
+## 專案概述
+
+追蹤公開資訊觀測站（MOPS）上市櫃／興櫃／公發公司的資安重大訊息，存成 `mops_security_events.csv`，並產生「哪間公司、關係企業、共同廠商出過資安事件」的互動式圖譜 `graph.html`。零依賴 Node 18+（`.mjs`），沒有 package.json、build、lint 與自動化測試。
+
+回覆與文件一律用**正體中文（台灣）**，程式註解與 log 也是中文。`README.md` 給外部讀者；本檔給 coding agent；變更歷史在 `docs/CHANGELOG.md`。
+
+## 守則（改程式前先讀）
+
+### 資料
+
+- 不要拿正式 CSV／state 試會寫檔的流程：複製到暫存處，用 `--out`、`--state` 指過去。大量改資料前先備份 CSV——它是歷史資料唯一的完整副本，重抓一年要約 20 分鐘。
+- `main.mjs` 整輪結束才寫 CSV，中途中斷＝整輪白跑。
+- push、公開發布、覆寫正式 CSV 這類對外或不可逆的動作，先問使用者。
+
+### 分類
+
+- 改分類規則後走完整流程：改常數 → `--reclassify --no-api --no-html` → 比對前後分布 → `node build_graph.mjs` → 重新發布。既有列的分類不會在一般執行時重算，`--reclassify` 也不會刪除已不符收錄條件的列。
+- 圖譜只認 `build_graph.mjs` 的 `CATEGORIES` 三個分類（索引對應 CSS `.c0`–`.c2`）；其他分類（如 `其他`）會被樣板的 `evOk()` 濾掉。新增分類要同步改 `CATEGORIES`、樣板的 `CAT_HELP` 與色票（色票需驗證：色盲下相鄰色仍可區分、對比度足夠、淺色與深色模式各自驗證）。
+
+### 抓取
+
+- 不要用「某天有幾列」判斷 MOPS 頁面是否有效，用 `isMopsListPage`（須含「發言日期」表頭）。原因見下方〈資料流〉。
+- 日期取本機時區。在 UTC 環境（如 GitHub runner）必須設 `TZ=Asia/Taipei`。
+
+### 圖譜
+
+- 只改 `graph.template.html`，不改 `graph.html`（產物）。原始碼不要貼入裸的 U+2028／2029，會弄壞 regex 字面值。
+- 子公司名稱只依 `及|、` 切分，不可依「和」（會切壞「和泰」）。
+- 前端 DOM 文字一律走 `textContent`；連結經 `safeUrl`，只允許 `https://mopsov.twse.com.tw/`。
+
+## 指令
+
+```bash
+node main.mjs                      # 日常增量：OpenAPI 取今日 + HTML 從 htmlLastComplete 前一天起補（至少重掃 3 天）；無狀態檔時回補 180 天
+node main.mjs --backfill 365       # 從今天往前 N 天，連已有的日子都重掃
+node main.mjs --from 2025-12-06 --to 2026-06-09 --no-api   # 只掃指定區間（含頭尾）；格式 YYYY-MM-DD 或 YYYYMMDD
+node main.mjs --reclassify --no-api --no-html              # 離線重算既有列的分類
+node main.mjs --rescan 7 | --no-api | --no-html | --out <csv> --state <json>
+
+node build_graph.mjs               # CSV → graph.html（不連網、不改 CSV）
+node build_graph.mjs --report      # 另外印出子公司／廠商抽取結果供人工檢查
+```
+
+環境變數：`GAP_MS`（MOPS 每日請求間隔，預設 3000）、`RETRY_MS`、`TWSE_URL`、`TPEX_URL`。
+`--from/--to` 不能與 `--backfill` 併用、`--to` 不能單獨用、不套用 `--rescan`、不會讓進度倒退。
+
+## 驗證（沒有測試框架）
+
+- 兩支腳本都可被 import（入口以 `process.argv[1] === fileURLToPath(import.meta.url)` 把關）。main 匯出 `classify`、`parseCsv`、`parseMopsHtml`、`normalizeApiRecord`、`isMopsListPage`；build_graph 匯出 `buildGraph`、`subsidiariesOf`、`vendorsOf`。用 `node --input-type=module -e` 動態 import 驗證邏輯（Windows 需 `file:///D:/...` 形式）。
+- 圖譜視覺檢查用無頭 Edge：`msedge --headless=new --screenshot=… --virtual-time-budget=9000 --window-size=W,H file:///…`。最小版面寬度約 492px；虛擬時間下 CSS transition 會讓「淡化」看似沒生效，測試副本要加 `*{transition:none!important}`。
+
+## 資料流
+
+```text
+OpenAPI（TWSE+TPEx，僅最新一天）──┐
+                                  ├→ classify → upsert → mops_security_events.csv ─→ build_graph.mjs ─→ graph.html
+MOPS ajax_t05st02（逐日 POST）────┘       └→ mops_security_state.json（進度游標）       （樣板 graph.template.html）
+```
+
+### 抓取與入庫（main.mjs）
+
+- **兩種來源互補**：OpenAPI 無日期參數、只有最新一天，條款為「第51款」格式；HTML 接口可查任何日期，但每列的完整說明、條款與詳細頁參數藏在隱藏欄位 `h{i}0..h{i}8`（`h{i}6` 條款數字、`h{i}8` 說明全文），連結由它們組成。API 來源的列沒有連結，等 HTML 重掃補上。`來源` 欄合併時為 `TWSE-API+MOPS-HTML`。TWSE 欄位名稱尾端有空白，用 `pick()` 取值。
+- **格式**：主鍵 `發言日期|發言時間|公司代號`；CSV 日期為民國年（`115/12/06`），state.json 與命令列用西元 ISO；CSV 為 UTF-8 BOM + CRLF，以 tmp + rename 原子寫入。
+- **upsert**：已存在的列只補 `說明／符合條款／來源／連結`，不動 `分類`。
+- **MOPS 每天的頁面含「前一日 17:30 以後」的訊息**，連週日也有資料，列的 `發言日期` 會跨到前一天。所以「某天 0 列」幾乎一定是異常；HTTP 200 的封鎖／維護頁若被當成「當天無重訊」，進度就會越過那天、資料悄悄漏掉。
+- **進度游標** `htmlLastComplete` 只推進到第一個失敗日的前一天，且最多到昨天。失敗日記在 state 的 `problems`，同一段重跑即補。
+
+### 分類規則（main.mjs 上方常數）
+
+- **收錄**：`EXCLUDE` 不中主旨，且 `INCLUDE` 中主旨**或** `STRONG_BODY` 中說明。刻意不限條款——資安事件分散在第 26／21／53／44／51／9 款等。
+- **分類**：單一標籤，對「主旨 + 說明前 300 字」依 `CATEGORIES` 順序先符合者勝出，順序即優先序：`個資外洩`（結果）＞ `委外供應鏈`（原因）＞ `直接攻擊`；都不中為 `其他`。廠商造成的外洩因此歸個資外洩，廠商關係改由圖譜虛線呈現。
+
+### 圖譜（build_graph.mjs + graph.template.html）
+
+- `build_graph.mjs` 把 CSV 轉成 `{nodes, links, events}`，取代樣板中的 `/*__GRAPH_DATA__*/`（需跳脫 `<` 與 U+2028／2029）。前端用 d3 v7.9.0（cdnjs，唯一的執行期外部依賴）。形狀編碼節點類型（圓＝上市櫃、方＝子公司、菱＝廠商），顏色編碼分類；另有表格視圖。
+- **關係抽取是啟發式、需人工維護**：子公司用 regex 從**主旨**抽；廠商只認 `VENDORS` 陣列（91APP、順立智慧／Cyberbiz、伊比薩、PayNow），比對**說明全文**；91APP 同時是上市公司，以 `listedCode` 併成同一節點。新廠商要手動加進 `VENDORS`，`--report` 會列出「委外供應鏈但沒點名已知廠商」的事件與公司名候選。
+- 節點 id：上市櫃 `L:<公司代號>`、純廠商 `V:<id>`。節點顏色＝其事件最多的分類（同數取最新）；純廠商沒有自己的事件，沿用其客戶事件的主要分類。
+
+## 部署
+
+- 排程與發布步驟以 `.github/workflows/update.yml` 為準，設定步驟在 `README.md`，這裡不重複；改動它們時同步改 README。
+- 已定案：公開 repo ＋ GitHub Pages；**不附 LICENSE**（保留所有權利，使用者決定，不要自行新增）。
+- 只 commit `mops_security_events.csv` 與 `mops_security_state.json`；`graph.html` 列在 `.gitignore`，只經 Pages 發布。上線後 Actions 是主要寫入者，本機更新前先 `git pull`，避免 CSV 衝突。
+- 現況（2026-12-06）：檔案已備好、尚未推送；**MOPS 是否擋 GitHub 的海外 IP 未實測**，須先手動觸發一次。
+- 舊的私人 artifact（slug `a60023dc-0ef8-43a0-b0be-6d91242570e5`）：只有具備 claude-artifacts MCP 工具的 Claude Code 能更新——以 `publish_files` 帶最新 `base_version`（先 `get_artifact`）把 `graph.html` 發布為 `index.html`。Pages 上線後可淘汰。
+
+## 已知問題
+
+1. **收錄規則有誤判，使用者決定之後再修**：`INCLUDE` 的 `資安` 會在「增資安傑特」「合資安排」跨詞命中，公司名含「資訊安全」也會命中，分類落為 `其他`（2026-12-06 有 7 筆）。它們被 `evOk()` 濾掉所以網頁上看不到，但仍在 CSV 裡、會隨 repo 公開。修法候選：`INCLUDE` 以負向後行斷言排除「增／合／投／融／出／獨／募／減」＋資安並先剔除公司名；或讓圖譜也顯示 `其他`。
+2. 「未經授權之異常存取」「未經授權讀取」不在個資外洩的 regex 內（約 10 筆，多為順立／葡眾相關與一零四的履歷外洩）。放寬會改變分布，使用者尚未同意。
+3. 部分委外事件只寫「廠商通知」而未點名，無法連到廠商節點；`統一資訊股份有限公司` 是候選，尚未加入 `VENDORS`。一年資料補齊後應重跑 `--report` 看有無新廠商。
+4. 分類是單一標籤，同一事件含多種性質時只顯示優先序最高者。
+
+## 維護本文件
+
+- `AGENTS.md` 是專案指示的唯一來源。目前**沒有** `CLAUDE.md`，Claude Code（v2.1.277 以上）會直接讀本檔。若日後要加 `CLAUDE.md`（給舊版或 Claude 專屬指示），第一行放 `@AGENTS.md` import、不要重複本檔內容；注意只要存在 `CLAUDE.md` 或 `CLAUDE.local.md`，Claude Code 預設就不再單獨讀 `AGENTS.md`。
+- 行為、指令、規則、資料格式或部署有變，就在同一次修改內更新對應章節，並在 `docs/CHANGELOG.md` 最上方加一行。已解決的已知問題從這裡刪除、記入 CHANGELOG。
+- 保持精簡：能從程式碼讀出來的不寫，只寫「不知道會改錯」的事；篇幅變長就把細節移到 `docs/`。不要把筆數、日期範圍寫成現況（要就用指令查）；沒實測過的事明確標「未實測」。
