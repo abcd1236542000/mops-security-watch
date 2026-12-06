@@ -65,8 +65,12 @@ a:hover { text-decoration-color: currentColor; }
 
 /* 主區 */
 main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 420px; }
-#stage { position: relative; min-height: 0; background: var(--surface); overflow: hidden; display: flex; flex-direction: column; }
-#canvas { position: relative; flex: 1; min-height: 0; }
+#stage, #timeView { position: relative; min-height: 0; background: var(--surface); overflow: hidden; display: flex; flex-direction: column; }
+#canvas, #tcanvas { position: relative; flex: 1; min-height: 0; }
+#tsvg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+#tcanvas { touch-action: none; user-select: none; cursor: grab; }
+#tcanvas.grabbing, #tcanvas.grabbing * { cursor: grabbing !important; }
+#tcanvas:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; }
 #svg { width: 100%; height: 100%; display: block; cursor: grab; touch-action: none; }
 #svg:active { cursor: grabbing; }
 aside { min-height: 0; overflow: auto; border-left: 1px solid var(--line); background: var(--bg); padding: 16px 18px 28px; }
@@ -140,6 +144,33 @@ aside h3 { margin: 22px 0 8px; font-size: 12px; font-weight: 650; color: var(--i
 .pills button { border: 1px solid var(--line); background: var(--surface); border-radius: 999px; padding: 2px 10px; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; }
 .pills button:hover { background: var(--wash); }
 
+/* 時間分布（散布圖）：一個點＝一則重訊，同一時段往上堆疊；顏色沿用分類色 */
+.tbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 8px 14px; min-height: 44px; border-bottom: 1px solid var(--line); }
+.tbar .lbl { color: var(--ink-2); font-size: 12px; margin-right: -6px; }
+.tbar .thint { color: var(--ink-2); font-size: 12.5px; flex: 1 1 240px; }
+.chip:disabled { cursor: not-allowed; opacity: .45; }
+.chip:disabled:hover { background: var(--surface); }
+.mk { stroke: var(--surface); stroke-width: 1.5px; cursor: pointer; }
+.mk.c0 { fill: var(--cat-direct); } .mk.c1 { fill: var(--cat-supply); } .mk.c2 { fill: var(--cat-privacy); }
+.mk.follow { fill: var(--surface); stroke-width: 2px; }
+.mk.follow.c0 { stroke: var(--cat-direct); } .mk.follow.c1 { stroke: var(--cat-supply); } .mk.follow.c2 { stroke: var(--cat-privacy); }
+.mk.on { stroke: var(--ink); stroke-width: 2.5px; }
+.mk.dim { opacity: .15; }
+.bk { fill: transparent; cursor: pointer; }
+.bk:hover { fill: var(--wash); }
+.bk:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; }
+.bk.on { fill: var(--wash); }
+.tgrid { stroke: var(--line); stroke-width: 1px; }
+.tgrid.v { stroke-dasharray: 2 4; }
+.tvoid { fill: var(--wash); pointer-events: none; }
+.taxis { stroke: var(--axis); stroke-width: 1px; }
+.tx { fill: var(--ink-2); font: 12px var(--font); }
+.tx.peak { fill: var(--ink); font-weight: 650; }
+.tx.ctx { fill: var(--ink); font-weight: 600; }
+.tx.empty { font-size: 14px; }
+.ev.hl { border-color: var(--ink); box-shadow: 0 0 0 1px var(--ink); }
+.legend .mkicon { width: 14px; height: 14px; flex: none; }
+
 /* 表格 */
 table { border-collapse: collapse; width: 100%; font-size: 13px; }
 thead th { position: sticky; top: 0; background: var(--surface); text-align: left; padding: 10px 10px; border-bottom: 1px solid var(--axis); color: var(--ink-2); font-weight: 600; white-space: nowrap; }
@@ -162,7 +193,8 @@ td .rowbtn { border: 0; background: none; padding: 0; cursor: pointer; text-deco
   <h1>資安事件關係圖譜</h1>
   <div class="stats" id="stats"></div>
   <div class="tabs" role="group" aria-label="檢視方式">
-    <button type="button" id="tabGraph" aria-pressed="true">圖譜</button>
+    <button type="button" id="tabTime" aria-pressed="true">時間分布</button>
+    <button type="button" id="tabGraph" aria-pressed="false">圖譜</button>
     <button type="button" id="tabTable" aria-pressed="false">表格</button>
   </div>
 </header>
@@ -170,7 +202,7 @@ td .rowbtn { border: 0; background: none; padding: 0; cursor: pointer; text-deco
 <div class="filters" id="filters">
   <div class="fgroup" id="catChips"><span class="lbl">事件分類</span></div>
   <div class="fgroup" id="periodChips"><span class="lbl">期間</span></div>
-  <div class="fgroup"><button type="button" class="chip" id="singlesChip" aria-pressed="false"><span class="check">✓</span>顯示未發現關係企業的公司</button></div>
+  <div class="fgroup" id="singlesGroup"><button type="button" class="chip" id="singlesChip" aria-pressed="false"><span class="check">✓</span>顯示未發現關係企業的公司</button></div>
   <div class="search"><input id="q" type="search" placeholder="搜尋企業名稱或股票代號" aria-label="搜尋企業名稱或股票代號" autocomplete="off"></div>
 </div>
 
@@ -187,6 +219,18 @@ td .rowbtn { border: 0; background: none; padding: 0; cursor: pointer; text-deco
       <div class="tip" id="tip" hidden></div>
     </div>
     <div class="legend" id="legend"></div>
+  </section>
+  <section id="timeView" hidden aria-label="重訊時間分布">
+    <div class="tbar"><span class="lbl">範圍</span><span class="fgroup" id="rangeChips"></span><span class="lbl">時間單位</span><span class="fgroup" id="granChips"></span><span class="thint" id="thint"></span></div>
+    <div id="tcanvas" tabindex="0" aria-label="時間軸。左右鍵移動，加減鍵縮放，Home／End 跳到最早／最新">
+      <svg id="tsvg" role="img" aria-label="重訊發生時間與則數的散布圖。橫軸是時間，每個點是一則重訊，同一時段往上堆疊。可左右拖曳移動、縮放；同樣的資料也可在上方切換為表格檢視。"></svg>
+      <div class="zoombtns">
+        <button type="button" id="tzin" aria-label="放大時間軸">+</button>
+        <button type="button" id="tzout" aria-label="縮小時間軸">−</button>
+      </div>
+      <div class="tip" id="ttip" hidden></div>
+    </div>
+    <div class="legend" id="tlegend"></div>
   </section>
   <aside id="panel" aria-live="polite"></aside>
   <section id="tableView" hidden aria-label="事件表格"></section>
@@ -435,6 +479,7 @@ function refresh() {
   }
   $("singlesBlock").style.display = (S.singles || (S.sel && compOf.get(S.sel).size === 1)) && isolated.some((n) => VIS.has(n.id)) ? "" : "none";
   applyLabelScale();
+  if (S.view === "time") renderTime();
   renderStats(); renderNote(); renderPanel();
   if (S.view === "table") renderTable();
 }
@@ -537,17 +582,17 @@ function linkTip(l) {
   const txt = l.type === "subsidiary" ? `${a.name} → ${b.name}：子公司` : `${a.name} → ${b.name}：委外廠商（${b.name} 的服務廠商出事）`;
   return [h("span", {}, l.type === "subsidiary" ? [h("b", {}, a.name), " 的子公司是 ", h("b", {}, b.name)] : [h("b", {}, b.name), " 的委外廠商 ", h("b", {}, a.name), " 發生資安事件"]), h("span", { class: "sub" }, "依重訊文字抽取")];
 }
-function showTip(e, kids) {
-  tip.replaceChildren(...kids); tip.hidden = false;
-  const r = $("canvas").getBoundingClientRect();
+function showTip(e, kids, el = tip, host = $("canvas")) {
+  el.replaceChildren(...kids); el.hidden = false;
+  const r = host.getBoundingClientRect();
   let x = e.clientX - r.left + 14, y = e.clientY - r.top + 14;
-  const tw = tip.offsetWidth, th = tip.offsetHeight;
+  const tw = el.offsetWidth, th = el.offsetHeight;
   if (x + tw > r.width - 8) x = e.clientX - r.left - tw - 14;
   if (y + th > r.height - 8) y = e.clientY - r.top - th - 14;
-  tip.style.left = Math.max(8, x) + "px"; tip.style.top = Math.max(8, y) + "px";
+  el.style.left = Math.max(8, x) + "px"; el.style.top = Math.max(8, y) + "px";
 }
 function showTipAt(g, kids) { const r = g.getBoundingClientRect(); showTip({ clientX: r.right, clientY: r.top }, kids); }
-function hideTip() { tip.hidden = true; }
+function hideTip(el = tip) { el.hidden = true; }
 
 /* ---------- 選取與面板 ---------- */
 function select(id) {
@@ -593,6 +638,7 @@ function relGroup(label, nodes) { return nodes.length ? h("div", { class: "relgr
 function renderPanel() {
   const p = $("panel");
   p.replaceChildren();
+  if (S.view === "time") return renderTimePanel(p);
   if (S.sel) return renderDetail(p, NODE.get(S.sel));
   if (S.group != null) return renderGroup(p, comps[S.group]);
   if (S.q.trim()) return renderSearch(p);
@@ -667,6 +713,10 @@ function renderDetail(p, n) {
 
 /* ---------- 頂列、篩選、提示 ---------- */
 function renderStats() {
+  if (S.view === "time" && TM) {
+    $("stats").replaceChildren(h("b", {}, TM.grp.total), " 則重訊・目前畫面內 ", h("b", {}, TM.viewCount), " 則　", h("span", {}, `資料至 ${fmtDate(ASOF)}`));
+    return;
+  }
   const evs = EV.filter(evOk);
   const comp = new Set(evs.map((e) => e.announcer));
   const subs = DATA.nodes.filter((n) => n.type === "sub" && VIS.has(n.id)).length;
@@ -691,7 +741,7 @@ function buildFilters() {
   const pc = $("periodChips");
   [[0, "全部"], [90, "近 90 天"], [30, "近 30 天"]].forEach(([d, t]) => {
     const b = h("button", { type: "button", class: "chip", "aria-pressed": String(d === 0), "data-days": d }, h("span", { class: "check" }, "✓"), t);
-    b.onclick = () => { S.days = d; S.sel = null; S.group = null; syncChips(); refresh(); fit(true); };
+    b.onclick = () => { S.days = d; S.sel = null; S.group = null; T.gran = null; T.sel = null; T.ev = null; syncChips(); refresh(); fit(true); };
     pc.append(b);
   });
   $("singlesChip").onclick = () => toggleSingles(!S.singles);
@@ -699,9 +749,13 @@ function buildFilters() {
   $("q").addEventListener("keydown", (e) => {
     if (e.key !== "Enter") return;
     const hit = searchHits()[0];
-    if (hit) { if (S.view === "table") setView("graph"); select(hit.id); }
+    if (hit) { if (S.view !== "graph") setView("graph"); select(hit.id); }
   });
-  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && (S.sel || S.group != null)) { S.sel = null; S.group = null; refresh(); } });
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape") return;
+    if (S.view === "time") { if (T.sel != null) { T.sel = null; T.ev = null; renderTime(); renderPanel(); } }
+    else if (S.sel || S.group != null) { S.sel = null; S.group = null; refresh(); }
+  });
 }
 function syncChips() {
   for (const b of document.querySelectorAll("[data-cat]")) b.setAttribute("aria-pressed", String(S.cats.has(b.dataset.cat)));
@@ -714,6 +768,306 @@ function buildLegend() {
   const mk = (kind) => { const sv = s("svg", { viewBox: "-11 -7 22 14" }); let el; if (kind === "c") el = s("circle", { r: 6 }); else if (kind === "r") el = s("rect", { x: -5.5, y: -5.5, width: 11, height: 11, rx: 2.5 }); else el = s("polygon", { points: "0,-7.5 7.5,0 0,7.5 -7.5,0" }); el.setAttribute("class", "k"); sv.append(el); return sv; };
   const ln = (dash) => { const sv = s("svg", { viewBox: "0 -7 22 14" }); sv.append(s("line", { class: "ln", x1: 0, x2: 22, y1: 0, y2: 0, "stroke-dasharray": dash ? "5 4" : null })); return sv; };
   lg.replaceChildren(row(mk("c"), "上市櫃公司"), row(mk("r"), "子公司／關係企業"), row(mk("d"), "第三方廠商"), row(ln(false), "母公司與子公司"), row(ln(true), "廠商與受影響的客戶"), h("div", { style: "margin-top:2px" }, "顏色：事件分類（見上方篩選）　大小：重訊則數（廠商為牽連企業數）"));
+}
+
+/* ---------- 時間分布（散布圖：可左右拖曳、縮放的時間軸） ----------
+   一個點＝一則重訊。橫軸是連續的時間：拖曳或滾輪左右移動，Ctrl＋滾輪／雙指／＋－鈕縮放；縮放程度決定時間單位（日／週／月）。
+   同一時段的點往上堆疊，堆疊高度＝該時段則數（縱軸 unit 即每則的高度，點的位置對得上刻度）。
+   縱軸以「整條時間軸」的最大值決定，所以左右移動時高度不會跳動。堆疊順序固定為分類順序（由下而上），位置本身就是第二個線索。
+   時間一律用 UTC 的「日序」（自 1970-01-01 起第幾天）運算，避免時區位移。本檢視只看分類篩選，不套用「期間」（時間軸本身就是期間）。 */
+const T = { gran: null, range: "d30", d0: 0, ppd: 10, lastPw: 0, lastG: null, sel: null, ev: null, focusKey: null, raf: 0, pt: 0, dragged: false };
+let TM = null;                                                       // 最近一次畫圖用的模型（面板與標題要用）
+const DAY = 864e5;
+const dayIdx = (iso) => Math.floor(Date.UTC(+iso.slice(0, 4), +iso.slice(5, 7) - 1, +iso.slice(8, 10)) / DAY);
+const dateOf = (d) => new Date(d * DAY);
+const isoOf = (d) => dateOf(d).toISOString().slice(0, 10);
+const ymd = (d) => isoOf(d).replace(/-/g, "/");
+const WD = "日一二三四五六";
+const GRANS = {   // key：某天屬於第幾個時段；start／end：該時段的第一天、最後一天；span：平均幾天（決定點的大小）
+  day: { name: "日", unit: "天", span: 1, key: (d) => d, start: (k) => k, end: (k) => k },
+  week: { name: "週", unit: "週", span: 7, key: (d) => Math.floor((d + 3) / 7), start: (k) => k * 7 - 3, end: (k) => k * 7 + 3 },   // 週一到週日（1970-01-01 是週四）
+  month: { name: "月", unit: "個月", span: 30.4, key: (d) => { const x = dateOf(d); return x.getUTCFullYear() * 12 + x.getUTCMonth(); },
+    start: (k) => Date.UTC(Math.floor(k / 12), k % 12, 1) / DAY, end: (k) => Date.UTC(Math.floor(k / 12), (k % 12) + 1, 1) / DAY - 1 },
+};
+const GRAN_ORDER = ["day", "week", "month"];
+const RANGE = { day: [9, 60], week: [1, 16], month: [0.05, 7] };    // 各時間單位適用的縮放（每天幾 px）
+const PPD_MAX = 48;
+const EVD = new Map(EV.map((e) => [e.id, dayIdx(e.date)]));
+const DATA_LO = EV.length ? Math.min(...EVD.values()) : 0, DATA_HI = (EV.length ? dayIdx(ASOF) : 0) + 1;   // 資料涵蓋的第一天、最後一天的隔天
+const autoGran = (ppd) => (ppd >= 9 ? "day" : ppd >= 1 ? "week" : "month");
+const effGran = () => (T.gran && T.ppd >= RANGE[T.gran][0] && T.ppd <= RANGE[T.gran][1] ? T.gran : autoGran(T.ppd));
+function bucketLabel(g, k) {
+  const G = GRANS[g];
+  if (g === "day") return `${ymd(G.start(k))}（週${WD[dateOf(G.start(k)).getUTCDay()]}）`;
+  if (g === "week") return `${ymd(G.start(k))}～${ymd(G.end(k)).slice(5)}`;
+  return `${Math.floor(k / 12)} 年 ${(k % 12) + 1} 月`;
+}
+function timeGeom() {
+  const host = $("tcanvas"), r = host.getBoundingClientRect();
+  if (!r.width || !r.height) return null;   // 這個檢視沒顯示時不畫
+  const W = Math.round(r.width), H = Math.max(220, Math.round(r.height)), M = { l: 46, r: 16, t: 30, b: 50 };
+  return { host, r, W, H, M, plotW: Math.max(120, W - M.l - M.r), plotH: H - M.t - M.b, base: H - M.b };
+}
+function clampPpd(pw) { T.ppd = Math.min(PPD_MAX, Math.max(0.05, pw / ((DATA_HI - DATA_LO) * 1.5 + 30), T.ppd)); }   // 最多縮到資料範圍的 1.5 倍寬
+function clampView(pw) {   // 左右最多拉出資料範圍外 40% 個畫面寬
+  clampPpd(pw);
+  const vd = pw / T.ppd, lo = DATA_LO - vd * 0.4, hi = DATA_HI + vd * 0.4 - vd;
+  T.d0 = lo > hi ? (DATA_LO + DATA_HI) / 2 - vd / 2 : Math.min(hi, Math.max(lo, T.d0));
+}
+function applyRange(key, pw) {   // 近 30／90 天：右緣對齊最新一天；全部：整段資料剛好放進畫面
+  if (key === "all") { T.ppd = pw / (DATA_HI - DATA_LO + 4); T.d0 = DATA_LO - 2; }
+  else { T.ppd = Math.min(PPD_MAX, pw / (key === "d30" ? 30 : 90)); T.d0 = DATA_HI - pw / T.ppd; }
+  T.range = key; T.gran = null; clampView(pw);
+}
+function zoomAt(px, f) {   // px：游標在圖上的 x；縮放時，它底下的那一天不動
+  const g = timeGeom(); if (!g) return;
+  const day = T.d0 + (px - g.M.l) / T.ppd;
+  T.ppd *= f; clampPpd(g.plotW); T.d0 = day - (px - g.M.l) / T.ppd; clampView(g.plotW);
+  T.range = null;
+  if (T.gran && (T.ppd < RANGE[T.gran][0] || T.ppd > RANGE[T.gran][1])) T.gran = null;   // 放大縮小到這個單位不適用，改回自動
+  scheduleTime();
+}
+function panBy(days) { T.d0 += days; T.range = null; scheduleTime(); }
+function scheduleTime() {   // 繪圖合併到下一個畫面；右側面板與標題等停手後再更新
+  if (!T.raf) T.raf = requestAnimationFrame(() => { T.raf = 0; renderTime(); });
+  clearTimeout(T.pt);
+  T.pt = setTimeout(() => { if (S.view !== "time") return; if (T.sel == null) renderPanel(); renderStats(); }, 160);
+}
+function setGran(g) {   // 按時間單位鈕：改單位，必要時一併調整縮放到適合的程度
+  const geo = timeGeom(); if (!geo) return;
+  const center = T.d0 + geo.plotW / T.ppd / 2;
+  T.gran = g; T.range = null;
+  if (T.ppd < RANGE[g][0] || T.ppd > RANGE[g][1]) {
+    if (g === "month") { applyRange("all", geo.plotW); T.gran = "month"; }
+    else { T.ppd = g === "day" ? 24 : 4; T.d0 = center - geo.plotW / T.ppd / 2; clampView(geo.plotW); }
+  }
+  renderTime(); renderPanel(); renderStats();
+}
+function buildTime() {
+  const rc = $("rangeChips");
+  [["d30", "近 30 天"], ["d90", "近 90 天"], ["all", "全部"]].forEach(([k, t]) => rc.append(h("button", { type: "button", class: "chip", "aria-pressed": "false", "data-range": k, onclick: () => { const g = timeGeom(); if (!g) return; applyRange(k, g.plotW); renderTime(); renderPanel(); renderStats(); } }, h("span", { class: "check" }, "✓"), t)));
+  const gc = $("granChips");
+  for (const g of GRAN_ORDER) gc.append(h("button", { type: "button", class: "chip", "aria-pressed": "false", "data-gran": g, onclick: () => setGran(g) }, h("span", { class: "check" }, "✓"), GRANS[g].name));
+  const lg = $("tlegend");
+  const mark = (follow) => { const sv = s("svg", { viewBox: "-8 -8 16 16", class: "mkicon", "aria-hidden": "true" }); sv.append(s("circle", { r: follow ? 5 : 6, style: follow ? "fill:var(--surface);stroke:var(--ink-2);stroke-width:2px" : "fill:var(--ink-2)" })); return sv; };   // 圖例用中性色，免得被當成某個分類
+  lg.replaceChildren(...CATS.map((c, i) => h("div", { class: "row" }, h("span", { class: `sw c${i}` }), c)),
+    h("div", { class: "row" }, mark(false), "首次公告"), h("div", { class: "row" }, mark(true), "後續說明／更正"),
+    h("div", { style: "flex-basis:100%" }, "一個點＝一則重訊，同一事件的補充說明也各算一則；堆疊高度＝該時段的則數，由下而上依分類排列。"));
+
+  /* 拖曳平移、滾輪平移、Ctrl＋滾輪／雙指縮放、鍵盤 */
+  const host = $("tcanvas"), ttip = $("ttip"), ptrs = new Map();
+  let drag = null, pin = null;
+  const localX = (cx) => cx - host.getBoundingClientRect().left;
+  host.addEventListener("pointerdown", (e) => {
+    if ((e.pointerType === "mouse" && e.button !== 0) || e.target.closest(".zoombtns")) return;
+    ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (ptrs.size === 1) drag = { x0: e.clientX, d0: T.d0, moved: false };
+    else if (ptrs.size === 2) {
+      drag = null; const [a, b] = [...ptrs.values()];
+      pin = { dist: Math.hypot(a.x - b.x, a.y - b.y) || 1, ppd: T.ppd, day: T.d0 + (localX((a.x + b.x) / 2) - 46) / T.ppd };
+    }
+  });
+  host.addEventListener("pointermove", (e) => {
+    const p = ptrs.get(e.pointerId); if (!p) return;
+    p.x = e.clientX; p.y = e.clientY;
+    const g = timeGeom(); if (!g) return;
+    if (ptrs.size === 2 && pin) {   // 雙指縮放
+      const [a, b] = [...ptrs.values()], mid = localX((a.x + b.x) / 2);
+      T.ppd = pin.ppd * (Math.hypot(a.x - b.x, a.y - b.y) / pin.dist); clampPpd(g.plotW);
+      T.d0 = pin.day - (mid - g.M.l) / T.ppd; clampView(g.plotW); T.range = null;
+      if (T.gran && (T.ppd < RANGE[T.gran][0] || T.ppd > RANGE[T.gran][1])) T.gran = null;
+      T.dragged = true; hideTip(ttip); scheduleTime(); return;
+    }
+    if (!drag) return;
+    const dx = e.clientX - drag.x0;
+    if (!drag.moved && Math.abs(dx) > 4) { drag.moved = true; host.setPointerCapture(e.pointerId); host.classList.add("grabbing"); hideTip(ttip); }
+    if (drag.moved) { T.d0 = drag.d0 - dx / T.ppd; T.range = null; T.dragged = true; clampView(g.plotW); scheduleTime(); }
+  });
+  const end = (e) => {
+    if (!ptrs.delete(e.pointerId)) return;
+    if (ptrs.size < 2) pin = null;
+    if (!ptrs.size) { drag = null; host.classList.remove("grabbing"); if (T.dragged) setTimeout(() => { T.dragged = false; }, 0); }   // 拖曳結束時瀏覽器仍會送出 click，要略過
+  };
+  host.addEventListener("pointerup", end); host.addEventListener("pointercancel", end);
+  host.addEventListener("wheel", (e) => {
+    e.preventDefault();
+    if (e.ctrlKey || e.metaKey) zoomAt(localX(e.clientX), Math.exp(-e.deltaY * 0.006));
+    else { const d = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY; panBy((d * (e.deltaMode === 1 ? 16 : 1)) / T.ppd); }
+  }, { passive: false });
+  host.addEventListener("click", (e) => {   // 點空白處取消選取
+    if (T.dragged || e.target.closest(".bk, .mk, .zoombtns") || T.sel == null) return;
+    T.sel = null; T.ev = null; renderTime(); renderPanel();
+  });
+  host.addEventListener("keydown", (e) => {
+    const g = timeGeom(); if (!g) return;
+    const vd = g.plotW / T.ppd; let used = true;
+    if (e.key === "ArrowLeft") panBy(-vd * 0.2); else if (e.key === "ArrowRight") panBy(vd * 0.2);
+    else if (e.key === "+" || e.key === "=") zoomAt(g.M.l + g.plotW / 2, 1.5); else if (e.key === "-") zoomAt(g.M.l + g.plotW / 2, 1 / 1.5);
+    else if (e.key === "Home") { T.d0 = DATA_LO - vd * 0.05; T.range = null; scheduleTime(); } else if (e.key === "End") { T.d0 = DATA_HI - vd * 0.95; T.range = null; scheduleTime(); }
+    else used = false;
+    if (used) { e.preventDefault(); host.focus({ preventScroll: true }); }   // 重畫會換掉內部元素，焦點拉回容器才能連續按鍵
+  });
+  $("tzin").onclick = () => { const g = timeGeom(); if (g) zoomAt(g.M.l + g.plotW / 2, 1.6); };
+  $("tzout").onclick = () => { const g = timeGeom(); if (g) zoomAt(g.M.l + g.plotW / 2, 1 / 1.6); };
+}
+function searchEventSet() {   // 搜尋時，哪些重訊要保持清楚（其餘淡化）；沒搜尋就回傳 null
+  if (!S.q.trim()) return null;
+  const hit = searchHits(), ids = new Set(hit.map((n) => n.id)), vids = new Set(hit.map((n) => n.vendorId).filter(Boolean));
+  return new Set(EV.filter((e) => e.affected.some((id) => ids.has(id)) || e.vendors.some((v) => vids.has(v))).map((e) => e.id));
+}
+let GC = { sig: "" };
+function groupFor(g) {   // 依時間單位把（符合分類篩選的）重訊分到各時段；整條時間軸算一次，快取
+  const sig = g + "|" + CATS.filter((c) => S.cats.has(c)).join(",");
+  if (GC.sig === sig) return GC;
+  const G = GRANS[g], map = new Map();
+  for (const e of EV) { if (!S.cats.has(e.category)) continue; const k = G.key(EVD.get(e.id)); if (!map.has(k)) map.set(k, []); map.get(k).push(e); }
+  let max = 0, total = 0;
+  for (const evs of map.values()) { evs.sort((a, c) => CAT_IDX[a.category] - CAT_IDX[c.category] || (a.date + a.time).localeCompare(c.date + c.time)); max = Math.max(max, evs.length); total += evs.length; }
+  return (GC = { sig, g, map, max, total });
+}
+function axisTicks(d0, d1, ppd) {   // 依縮放程度挑刻度單位：每天、隔天、每 5 天、每週、雙週、每月…每年
+  const ok = (days) => days * ppd >= 46;
+  const unit = ok(1) ? "d1" : ok(2) ? "d2" : ok(5) ? "d5" : ok(7) ? "w1" : ok(14) ? "w2" : ok(30.4) ? "m1" : ok(61) ? "m2" : ok(91) ? "m3" : ok(182) ? "m6" : "y1";
+  const minor = [], major = [];
+  for (let d = Math.floor(d0) - 1; d <= Math.ceil(d1) + 1; d++) {
+    const dt = dateOf(d), y = dt.getUTCFullYear(), m = dt.getUTCMonth(), dd = dt.getUTCDate();
+    if (unit[0] === "d" || unit[0] === "w") {
+      if (dd === 1) major.push({ d, label: `${y}/${m + 1}` });
+      const mon = (d + 3) % 7 === 0, wk = Math.floor((d + 3) / 7);
+      if (unit === "d1" || (unit === "d2" && dd % 2 === 1) || (unit === "d5" && dd % 5 === 1 && dd <= 26) || (unit === "w1" && mon) || (unit === "w2" && mon && wk % 2 === 0)) minor.push({ d, label: `${m + 1}/${dd}` });
+    } else if (dd === 1) {
+      const step = { m1: 1, m2: 2, m3: 3, m6: 6, y1: 12 }[unit];
+      if (m === 0 && unit !== "y1") major.push({ d, label: `${y}` });
+      if (m % step === 0) minor.push({ d, label: unit === "y1" ? `${y}` : `${m + 1}月` });
+    }
+  }
+  return { unit, minor, major };
+}
+function evTip(e) {
+  const subj = e.subject.length > 46 ? e.subject.slice(0, 46) + "…" : e.subject;
+  return [h("b", {}, `${e.company}（${e.code}）`), h("span", { class: "sub" }, `${fmtDate(e.date)} ${e.time}・${e.category}${e.follow ? "・後續說明" : ""}`), h("span", { class: "sub" }, subj)];
+}
+function bucketTip(g, k, evs) {
+  const by = CATS.map((c) => [c, evs.filter((e) => e.category === c).length]).filter(([, n]) => n);
+  return [h("b", {}, bucketLabel(g, k)), h("span", { class: "sub" }, `${evs.length} 則重訊`), h("span", { class: "sub" }, by.map(([c, n]) => `${c} ${n}`).join("・"))];
+}
+function pickBucket(k, e, byKey) {
+  T.sel = k; T.ev = e ? e.id : null; T.focusKey = byKey ? k : null;
+  renderTime(); renderPanel();
+  const hl = $("panel").querySelector(".ev.hl"); if (hl) hl.scrollIntoView({ block: "nearest" });
+}
+function renderTime() {
+  const geo = timeGeom(); if (!geo) return;
+  const { host, W, H, M, plotW, plotH, base } = geo;
+  const svg = $("tsvg"), ttip = $("ttip");
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`); svg.replaceChildren(); hideTip(ttip);
+  if (T.range && T.lastPw !== plotW) applyRange(T.range, plotW); else clampView(plotW);   // 第一次畫與視窗大小改變時，重新套用「近 N 天／全部」
+  T.lastPw = plotW;
+  const g = effGran(), G = GRANS[g];
+  if (T.lastG && T.lastG !== g) { T.sel = null; T.ev = null; }   // 時段的 key 隨單位而異，換單位就清掉選取
+  T.lastG = g;
+  for (const b of document.querySelectorAll("[data-gran]")) b.setAttribute("aria-pressed", String(b.dataset.gran === g));
+  for (const b of document.querySelectorAll("[data-range]")) b.setAttribute("aria-pressed", String(b.dataset.range === T.range));
+  const grp = groupFor(g);
+  if (T.sel != null && !grp.map.has(T.sel)) { T.sel = null; T.ev = null; }
+  const d0 = T.d0, d1 = d0 + plotW / T.ppd, X = (d) => M.l + (d - d0) * T.ppd;
+  const hits = searchEventSet();
+  $("thint").textContent = hits ? `搜尋「${S.q.trim()}」符合 ${[...hits].filter((id) => S.cats.has(EV[id].category)).length} 則，其餘已淡化` : "拖曳或滾輪左右移動，Ctrl＋滾輪縮放；點一個點或一欄看該時段的重訊";
+  if (!grp.total) { TM = { g, G, grp, d0, d1, vis: [], viewCount: 0 }; svg.append(s("text", { class: "tx empty", x: W / 2, y: H / 2, "text-anchor": "middle" }, "目前篩選條件下沒有重訊")); return; }
+
+  // 縱軸：以整條時間軸的最大值為準
+  const maxC = grp.max, step = [1, 2, 5, 10, 20, 50, 100, 200, 500].find((x) => maxC / x <= 6), yMax = Math.ceil(maxC / step) * step;
+  const unit = Math.min(plotH / yMax, 24), top = base - yMax * unit;   // 每一則的高度；很少則時不要拉得太開
+  svg.append(s("defs", {}, s("clipPath", { id: "tclip" }, s("rect", { x: M.l, y: 0, width: plotW, height: H }))));
+  const gG = s("g", {});
+  for (let v = 0; v <= yMax; v += step) {
+    const y = base - v * unit;
+    gG.append(s("line", { class: v ? "tgrid" : "taxis", x1: M.l, x2: W - M.r, y1: y, y2: y }), s("text", { class: "tx", x: M.l - 8, y: y + 4, "text-anchor": "end" }, v));
+  }
+  gG.append(s("text", { class: "tx", x: M.l - 8, y: top - 12, "text-anchor": "end" }, "則數"));
+
+  // 橫軸：第一列是刻度，第二列是月（或年）的脈絡；脈絡文字在左緣會「黏住」，拖到哪都看得出是哪個月
+  const { unit: tu, minor, major } = axisTicks(d0, d1, T.ppd);
+  const inX = (x) => x >= M.l + 14 && x <= W - M.r - 14;
+  for (const t of minor) { const x = X(t.d + 0.5 * (tu[0] === "d" ? 1 : 0)); if (!inX(x)) continue; gG.append(s("line", { class: "taxis", x1: x, x2: x, y1: base, y2: base + 4 }), s("text", { class: "tx", x, y: base + 19, "text-anchor": "middle" }, t.label)); }
+  const ctx = tu === "y1" ? [] : major;
+  for (const t of ctx) { const x = X(t.d); if (x < M.l - 2 || x > W - M.r - 30) continue; gG.append(s("line", { class: "taxis", x1: x, x2: x, y1: base + 26, y2: base + 46 }), s("text", { class: "tx ctx", x: x + 5, y: base + 40 }, t.label)); }
+  if (tu !== "y1" && !ctx.some((t) => X(t.d) >= M.l && X(t.d) < M.l + 64)) {
+    const dt = dateOf(Math.floor(d0 + 0.5)); gG.append(s("text", { class: "tx ctx", x: M.l + 5, y: base + 40 }, tu[0] === "m" ? `${dt.getUTCFullYear()}` : `${dt.getUTCFullYear()}/${dt.getUTCMonth() + 1}`));
+  }
+  svg.append(gG);
+
+  const gc = s("g", { "clip-path": "url(#tclip)" });
+  for (const t of ctx) gc.append(s("line", { class: "tgrid v", x1: X(t.d), x2: X(t.d), y1: top, y2: base }));
+  const xl = X(DATA_LO), xr = X(DATA_HI);   // 資料範圍以外的區域
+  if (xl > M.l + 4) { gc.append(s("rect", { class: "tvoid", x: M.l, y: top, width: xl - M.l, height: base - top })); if (xl - M.l > 150) gc.append(s("text", { class: "tx", x: xl - 8, y: top + 18, "text-anchor": "end" }, "更早的資料尚未收錄")); }
+  if (xr < W - M.r - 4) { gc.append(s("rect", { class: "tvoid", x: xr, y: top, width: W - M.r - xr, height: base - top })); if (W - M.r - xr > 120) gc.append(s("text", { class: "tx", x: xr + 8, y: top + 18 }, "之後尚無資料")); }
+
+  // 點的大小：夠高又夠寬就是圓；時段很寬、每則很矮（例如以月看）就畫成扁平的小磚
+  const bwN = T.ppd * G.span, hA = unit - 1.5, wA = bwN - 2;
+  let mw, mh;
+  if (hA < 12 && wA > hA * 2) { mh = Math.max(hA, 2); mw = Math.min(wA, 26); } else { mh = mw = Math.max(2, Math.min(wA, hA, 16)); }
+
+  const vis = []; let viewCount = 0;
+  for (let k = G.key(Math.floor(d0)) - 1, kEnd = G.key(Math.ceil(d1)) + 1; k <= kEnd; k++) {
+    const evs = grp.map.get(k); if (!evs) continue;
+    vis.push({ k, evs });
+    for (const e of evs) { const di = EVD.get(e.id); if (di + 1 > d0 && di < d1) viewCount++; }
+  }
+  TM = { g, G, grp, d0, d1, vis, viewCount };
+  const localMax = Math.max(0, ...vis.filter((b) => G.end(b.k) + 1 > d0 && G.start(b.k) < d1).map((b) => b.evs.length));
+  const gB = s("g", {}), gM = s("g", {}), gL = s("g", {});
+  for (const { k, evs } of vis) {
+    const x0 = X(G.start(k)), x1 = X(G.end(k) + 1), cx = (x0 + x1) / 2, label = bucketLabel(g, k);
+    if (x1 < M.l - 20 || x0 > W - M.r + 20) continue;
+    const col = s("rect", { class: `bk${k === T.sel ? " on" : ""}`, x: x0, y: top, width: x1 - x0, height: base - top, tabindex: 0, role: "button", "aria-label": `${label}：${evs.length} 則重訊`, "data-k": k });
+    col.addEventListener("mousemove", (ev) => { if (!T.dragged) showTip(ev, bucketTip(g, k, evs), ttip, host); });
+    col.addEventListener("mouseleave", () => hideTip(ttip));
+    col.addEventListener("click", () => { if (!T.dragged) pickBucket(k, null, false); });
+    col.addEventListener("keydown", (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); pickBucket(k, null, true); } });
+    gB.append(col);
+    evs.forEach((e, j) => {
+      const cy = base - (j + 0.5) * unit;
+      const mk = s("rect", { class: `mk c${CAT_IDX[e.category]}${e.follow ? " follow" : ""}${e.id === T.ev ? " on" : ""}${hits && !hits.has(e.id) ? " dim" : ""}`, x: cx - mw / 2, y: cy - mh / 2, width: mw, height: mh, rx: Math.min(mw, mh) / 2 });
+      mk.addEventListener("mousemove", (ev) => { if (!T.dragged) showTip(ev, evTip(e), ttip, host); });
+      mk.addEventListener("mouseleave", () => hideTip(ttip));
+      mk.addEventListener("click", () => { if (!T.dragged) pickBucket(k, e, false); });
+      gM.append(mk);
+    });
+    if (localMax >= 3 && evs.length === localMax) gL.append(s("text", { class: "tx peak", x: cx, y: base - evs.length * unit - 6, "text-anchor": "middle" }, evs.length));   // 只標出畫面內最高的，不在每一欄標數字
+  }
+  gc.append(gB, gM, gL); svg.append(gc);
+  if (T.focusKey != null) { const el = svg.querySelector(`[data-k="${T.focusKey}"]`); if (el) el.focus({ preventScroll: true }); T.focusKey = null; }
+}
+function catCounts(evs) { return CATS.map((c) => [c, evs.filter((e) => e.category === c).length]).filter(([, n]) => n); }
+function renderTimePanel(p) {
+  const m = TM;
+  if (!m) return;
+  if (T.sel != null && m.grp.map.has(T.sel)) {
+    const k = T.sel, evs = m.grp.map.get(k);
+    p.append(h("button", { type: "button", class: "back", onclick: () => { T.sel = null; T.ev = null; renderTime(); renderPanel(); } }, "← 回到總覽"));
+    p.append(h("h2", {}, bucketLabel(m.g, k)), h("p", { class: "muted small" }, `${evs.length} 則重訊`),
+      h("div", { class: "tags" }, catCounts(evs).map(([c, n]) => h("span", { class: "tag" }, h("span", { class: `sw c${CAT_IDX[c]}` }), `${c} ${n}`))));
+    p.append(h("h3", {}, "重訊（新到舊）"));
+    for (const e of evs.slice().sort(sortNew)) {
+      const card = evCard(e, null); if (e.id === T.ev) card.classList.add("hl");
+      p.append(card, h("button", { type: "button", class: "relbtn", style: "margin:-2px 0 14px", onclick: () => { setView("graph"); select(e.announcer); } }, shapeIcon(NODE.get(e.announcer)), `在圖譜中查看 ${e.company}`));
+    }
+    return;
+  }
+  p.append(h("h2", {}, "怎麼讀這張圖"),
+    h("p", { class: "muted small" }, `橫軸是時間，每個點是一則重訊；同一時段的點往上堆疊，堆得越高，表示那段時間發生越多，可以直接對著左邊的則數讀。拖曳（或滾輪）可以一直往左右移動，Ctrl＋滾輪、雙指或右上角的 ＋／－ 縮放；縮放到不同程度，時間單位會自動換成日、週、月。顏色是事件分類（由下而上依序是${CATS.join("、")}），空心點是後續說明或更正。點任何一個點或一欄，這裡會列出該時段的重訊。`));
+  const a = Math.max(DATA_LO, Math.floor(m.d0 + 0.5)), b = Math.min(DATA_HI - 1, Math.ceil(m.d1) - 1);
+  p.append(h("h3", {}, "目前畫面"), h("p", { class: "small" }, a <= b ? `${ymd(a)}～${ymd(b)}，共 ${m.viewCount} 則重訊。` : "這個畫面範圍內沒有資料。"));
+  if (m.viewCount) {
+    const inView = m.vis.flatMap((x) => x.evs).filter((e) => { const di = EVD.get(e.id); return di + 1 > m.d0 && di < m.d1; });
+    p.append(h("div", { class: "tags" }, catCounts(inView).map(([c, n]) => h("span", { class: "tag" }, h("span", { class: `sw c${CAT_IDX[c]}` }), `${c} ${n}`))));
+    p.append(h("h3", {}, `畫面內重訊最多的${m.G.name === "日" ? "日子" : m.G.unit}`));
+    const ul = h("ul", { class: "list" });
+    for (const x of m.vis.filter((x) => m.G.end(x.k) + 1 > m.d0 && m.G.start(x.k) < m.d1).sort((u, v) => v.evs.length - u.evs.length || v.k - u.k).slice(0, 5)) ul.append(h("li", {}, h("button", { type: "button", onclick: () => pickBucket(x.k, null, false) }, h("span", { class: "t" }, bucketLabel(m.g, x.k)), h("span", { class: "muted small" }, `${x.evs.length} 則・${catCounts(x.evs).map(([c, n]) => `${c} ${n}`).join("・")}`))));
+    p.append(ul);
+  } else p.append(h("div", { class: "empty" }, "拖曳往別的時間看看，或按上方的「全部」。"));
+  p.append(h("p", { class: "foot" }, `資料來源：公開資訊觀測站重大訊息，涵蓋至 ${fmtDate(ASOF)}。數量是重訊則數，同一事件的後續說明也各算一則，並非事件件數。`));
 }
 
 /* ---------- 表格檢視 ---------- */
@@ -744,19 +1098,26 @@ function renderTable() {
 }
 function setView(v) {
   S.view = v;
-  $("tabGraph").setAttribute("aria-pressed", String(v === "graph")); $("tabTable").setAttribute("aria-pressed", String(v === "table"));
-  $("stage").hidden = v !== "graph"; $("panel").hidden = v !== "graph"; $("tableView").hidden = v !== "table";
-  if (v === "table") renderTable(); else { renderNote(); requestAnimationFrame(() => fit(false)); }
+  $("tabGraph").setAttribute("aria-pressed", String(v === "graph")); $("tabTime").setAttribute("aria-pressed", String(v === "time")); $("tabTable").setAttribute("aria-pressed", String(v === "table"));
+  $("stage").hidden = v !== "graph"; $("timeView").hidden = v !== "time"; $("panel").hidden = v === "table"; $("tableView").hidden = v !== "table";
+  $("singlesGroup").hidden = v !== "graph";   // 「顯示未發現關係企業的公司」只對圖譜有意義
+  $("periodChips").hidden = v === "time";     // 時間分布本身就是用時間軸選期間，不套用「期間」篩選
+  if (v === "table") renderTable();
+  else if (v === "time") { renderTime(); renderPanel(); }
+  else { renderNote(); renderPanel(); requestAnimationFrame(() => fit(false)); }
+  renderStats();   // 標題列的統計依檢視而異（時間分布顯示畫面內的則數）
 }
 $("tabGraph").onclick = () => setView("graph");
+$("tabTime").onclick = () => setView("time");
 $("tabTable").onclick = () => setView("table");
 
 /* ---------- 啟動 ---------- */
 layout();
-build(); enableDrag(); position(); buildFilters(); buildLegend();
+build(); enableDrag(); position(); buildFilters(); buildLegend(); buildTime();
 refresh();
 fit(false);
-let rz; addEventListener("resize", () => { clearTimeout(rz); rz = setTimeout(() => { if (S.view === "graph" && !S.sel && S.group == null) fit(false); }, 200); });
+setView("time");
+let rz; addEventListener("resize", () => { clearTimeout(rz); rz = setTimeout(() => { if (S.view === "graph" && !S.sel && S.group == null) fit(false); else if (S.view === "time") { renderTime(); renderStats(); } }, 200); });
 })();
 </script>
 </body>
