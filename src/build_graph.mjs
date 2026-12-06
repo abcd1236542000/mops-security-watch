@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * 資安事件知識圖譜產生器 — 讀 mops_security_events.csv，產出自足的 graph.html（零依賴，Node 18+）
+ * 資安事件知識圖譜產生器 — 讀 data/mops_security_events.csv，產出自足的 _site/index.html（零依賴，Node 18+）
  *
  * 圖譜的實體與關係「全部來自重訊文字」，不引入外部知識，所以每條關係都有出處：
  *   - 子公司關係：主旨寫「代（重要）子公司 X 公告…」「X 子公司」→ 母公司 —子公司→ X
@@ -8,14 +8,16 @@
  *   說明沒點名廠商的委外事件，不會硬湊關係（報告會列出，方便日後補 VENDORS）。
  *
  * 用法：
- *   node build_graph.mjs                # 產生 graph.html
- *   node build_graph.mjs --report       # 另外印出抽取結果供人工檢查
- *   node build_graph.mjs --csv a.csv --template t.html --out g.html
+ *   node src/build_graph.mjs            # 產生 _site/index.html（用瀏覽器直接開啟即可）
+ *   node src/build_graph.mjs --report   # 另外印出抽取結果供人工檢查
+ *   node src/build_graph.mjs --csv a.csv --template t.html --out g.html
  */
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile, writeFile, mkdir } from "node:fs/promises";
+import { dirname, relative } from "node:path";
 import { parseArgs } from "node:util";
 import { fileURLToPath } from "node:url";
-import { parseCsv } from "./main.mjs";
+import { parseCsv } from "./csv.mjs";
+import { CSV_PATH, TEMPLATE_PATH, GRAPH_PATH } from "./paths.mjs";
 
 // ---------- 設定 ----------------------------------------------------------
 /** 已知的第三方廠商。id 相同者視為同一節點；listedCode 表示該廠商本身也是上市櫃公司（合併成同一節點）。 */
@@ -172,9 +174,9 @@ function report(rows, g) {
 // ---------- 主流程 --------------------------------------------------------
 async function main() {
   const { values: o } = parseArgs({ options: {
-    csv: { type: "string", default: "mops_security_events.csv" },
-    template: { type: "string", default: "graph.template.html" },
-    out: { type: "string", default: "graph.html" },
+    csv: { type: "string", default: CSV_PATH },
+    template: { type: "string", default: TEMPLATE_PATH },
+    out: { type: "string", default: GRAPH_PATH },
     report: { type: "boolean", default: false },
   } });
   const rows = parseCsv(await readFile(o.csv, "utf8"));
@@ -186,8 +188,9 @@ async function main() {
   // </ 與 U+2028/9 會破壞 <script> 內的 JSON，先跳脫
   const json = JSON.stringify(g).replace(/</g, "\\u003c").replace(/\u2028/g, "\\u2028").replace(/\u2029/g, "\\u2029");
   if (!tpl.includes("/*__GRAPH_DATA__*/")) throw new Error("樣板缺少 /*__GRAPH_DATA__*/ 佔位符");
+  await mkdir(dirname(o.out), { recursive: true });
   await writeFile(o.out, tpl.replace("/*__GRAPH_DATA__*/", () => json), "utf8");
-  console.error(`[info] ${g.nodes.length} 個節點、${g.links.length} 條關係、${g.events.length} 則重訊 → ${o.out}`);
+  console.error(`[info] ${g.nodes.length} 個節點、${g.links.length} 條關係、${g.events.length} 則重訊 → ${relative(process.cwd(), o.out) || o.out}`);
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) main().catch((e) => { console.error("[fatal]", e); process.exit(2); });

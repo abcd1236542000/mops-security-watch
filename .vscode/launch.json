@@ -1,0 +1,21 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Run src/main.mjs",
+      "type": "node",
+      "request": "launch",
+      "console": "integratedTerminal",
+      "program": "${workspaceFolder}/src/main.mjs",
+      "cwd": "${workspaceFolder}"
+    },
+    {
+      "name": "Run src/build_graph.mjs",
+      "type": "node",
+      "request": "launch",
+      "console": "integratedTerminal",
+      "program": "${workspaceFolder}/src/build_graph.mjs",
+      "cwd": "${workspaceFolder}"
+    }
+  ]
+}

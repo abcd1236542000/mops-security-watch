@@ -22,7 +22,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  TZ: Asia/Taipei # main.mjs 以本機時區判斷「今天」，runner 預設是 UTC
+  TZ: Asia/Taipei # src/main.mjs 以本機時區判斷「今天」，runner 預設是 UTC
 
 jobs:
   update:
@@ -38,7 +38,7 @@ jobs:
         with:
           node-version: 22
 
-      # 失敗不立刻中止：main.mjs 即使有失敗日也會把抓到的資料存檔，先提交，最後再讓整個 job 標示失敗（你會收到通知信）
+      # 失敗不立刻中止：src/main.mjs 即使有失敗日也會把抓到的資料存檔，先提交，最後再讓整個 job 標示失敗（你會收到通知信）
       - name: 抓取重訊
         id: scrape
         continue-on-error: true
@@ -51,13 +51,13 @@ jobs:
             args+=(--from "$FROM")
             if [ -n "$TO" ]; then args+=(--to "$TO"); fi
           fi
-          node main.mjs "${args[@]}"
+          node src/main.mjs "${args[@]}"
 
       - name: 提交資料
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add mops_security_events.csv mops_security_state.json
+          git add data/mops_security_events.csv data/mops_security_state.json
           if git diff --cached --quiet; then
             echo "資料沒有變更"
           else
@@ -68,7 +68,7 @@ jobs:
       - name: 若抓取有失敗，將本次標示為失敗
         if: steps.scrape.outcome == 'failure'
         run: |
-          echo "::error::main.mjs 回報有失敗的日子（已先存下抓到的資料，進度只推進到第一個失敗日的前一天，下次執行會自動補）。請看「抓取重訊」步驟的 log。"
+          echo "::error::src/main.mjs 回報有失敗的日子（已先存下抓到的資料，進度只推進到第一個失敗日的前一天，下次執行會自動補）。請看「抓取重訊」步驟的 log。"
           exit 1
 
   # 機器人用 GITHUB_TOKEN 推的 commit 不會觸發其他 workflow（GitHub 防止無限迴圈），

@@ -1,7 +1,7 @@
 name: deploy
 
 # 只負責「重建圖譜並發布到 GitHub Pages」，不抓資料。
-# graph.html 是產物，不提交進 repo，只透過 Pages 發布（見 .gitignore）。
+# 圖譜 _site/index.html 是產物，不提交進 repo，只透過 Pages 發布（見 .gitignore）。
 #
 # 觸發方式：
 #   - 手動（Actions → deploy → Run workflow）：改了樣板或分類規則、想立刻上線時
@@ -15,9 +15,9 @@ on:
   push:
     branches: [main]
     paths:
-      - graph.template.html
-      - build_graph.mjs
-      - mops_security_events.csv
+      - web/**
+      - src/**
+      - data/mops_security_events.csv
       - .github/workflows/deploy.yml
 
 jobs:
@@ -47,12 +47,7 @@ jobs:
           node-version: 22
 
       - name: 重建圖譜
-        run: node build_graph.mjs
-
-      - name: 準備 Pages 內容
-        run: |
-          mkdir -p _site
-          cp graph.html _site/index.html
+        run: node src/build_graph.mjs   # 輸出 _site/index.html
 
       - uses: actions/upload-pages-artifact@v5
         with:

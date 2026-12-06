@@ -4,22 +4,42 @@ This file provides guidance to coding agents (Claude Code, Codex, Cursor, Copilo
 
 ## 專案概述
 
-追蹤公開資訊觀測站（MOPS）上市櫃／興櫃／公發公司的資安重大訊息，存成 `mops_security_events.csv`，並產生「哪間公司、關係企業、共同廠商出過資安事件」的互動式圖譜 `graph.html`。零依賴 Node 18+（`.mjs`），沒有 package.json、build、lint 與自動化測試。
+追蹤公開資訊觀測站（MOPS）上市櫃／興櫃／公發公司的資安重大訊息，存成 `data/mops_security_events.csv`，並產生「哪間公司、關係企業、共同廠商出過資安事件」的互動式圖譜 `_site/index.html`。零依賴 Node 18+（`.mjs`），沒有 package.json、build、lint 與自動化測試。
 
 回覆與文件一律用**正體中文（台灣）**，程式註解與 log 也是中文。`README.md` 給外部讀者；本檔給 coding agent；變更歷史在 `docs/CHANGELOG.md`。
+
+## 專案結構
+
+```text
+data/   mops_security_events.csv、mops_security_state.json   資料與進度游標（提交進 repo）
+src/    程式（見下表）
+web/    graph.template.html                                    圖譜網頁樣板（唯一要手改的網頁檔）
+_site/  index.html                                             產物，不提交，經 GitHub Pages 發布
+docs/   CHANGELOG.md
+```
+
+| 檔案 | 職責 |
+|---|---|
+| `src/main.mjs` | 抓取的命令列入口與主流程（參數、進度游標、upsert） |
+| `src/classify.mjs` | 收錄與分類規則（常數與 `classify`），純函式、不碰網路與檔案 |
+| `src/sources.mjs` | 資料來源：OpenAPI 與 MOPS HTML 的取得、解析、`isMopsListPage` |
+| `src/csv.mjs` | CSV 讀寫、主鍵 `keyOf` |
+| `src/util.mjs` | log／進度列、等待、日期 |
+| `src/paths.mjs` | 各檔案位置，以此檔為基準，所以從哪個目錄執行都一樣 |
+| `src/build_graph.mjs` | CSV → 圖譜資料 → 套進樣板，輸出 `_site/index.html` |
 
 ## 守則（改程式前先讀）
 
 ### 資料
 
 - 不要拿正式 CSV／state 試會寫檔的流程：複製到暫存處，用 `--out`、`--state` 指過去。大量改資料前先備份 CSV——它是歷史資料唯一的完整副本，重抓一年要約 20 分鐘。
-- `main.mjs` 整輪結束才寫 CSV，中途中斷＝整輪白跑。
+- `src/main.mjs` 整輪結束才寫 CSV，中途中斷＝整輪白跑。
 - push、公開發布、覆寫正式 CSV 這類對外或不可逆的動作，先問使用者。
 
 ### 分類
 
-- 改分類規則後走完整流程：改常數 → `--reclassify --no-api --no-html` → 比對前後分布 → `node build_graph.mjs` → 重新發布。既有列的分類不會在一般執行時重算。`--reclassify` 會列出「不再符合收錄條件」的列，**加 `--prune` 才會真的刪除**（先不加 `--prune` 看清單、確認後再刪；刪除前先備份 CSV）。
-- 圖譜只認 `build_graph.mjs` 的 `CATEGORIES` 三個分類（索引對應 CSS `.c0`–`.c2`）；其他分類（如 `其他`）會被樣板的 `evOk()` 濾掉。新增分類要同步改 `CATEGORIES`、樣板的 `CAT_HELP` 與色票（色票需驗證：色盲下相鄰色仍可區分、對比度足夠、淺色與深色模式各自驗證）。
+- 改分類規則（`src/classify.mjs`）後走完整流程：改常數 → `--reclassify --no-api --no-html` → 比對前後分布 → `node src/build_graph.mjs` → 重新發布。既有列的分類不會在一般執行時重算。`--reclassify` 會列出「不再符合收錄條件」的列，**加 `--prune` 才會真的刪除**（先不加 `--prune` 看清單、確認後再刪；刪除前先備份 CSV）。
+- 圖譜只認 `src/build_graph.mjs` 的 `CATEGORIES` 三個分類（索引對應 CSS `.c0`–`.c2`；與 `classify.mjs` 的同名常數是兩份，要一起改）；其他分類（如 `其他`）會被樣板的 `evOk()` 濾掉。新增分類要同步改兩處 `CATEGORIES`、樣板的 `CAT_HELP` 與色票（色票需驗證：色盲下相鄰色仍可區分、對比度足夠、淺色與深色模式各自驗證）。
 
 ### 抓取
 
@@ -28,41 +48,47 @@ This file provides guidance to coding agents (Claude Code, Codex, Cursor, Copilo
 
 ### 圖譜
 
-- 只改 `graph.template.html`，不改 `graph.html`（產物）。原始碼不要貼入裸的 U+2028／2029，會弄壞 regex 字面值。
+- 只改 `web/graph.template.html`，不改 `_site/index.html`（產物）。原始碼不要貼入裸的 U+2028／2029，會弄壞 regex 字面值。
 - 子公司名稱只依 `及|、` 切分，不可依「和」（會切壞「和泰」）。
 - 前端 DOM 文字一律走 `textContent`；連結經 `safeUrl`，只允許 `https://mopsov.twse.com.tw/`。
+
+### 搬檔、改檔名
+
+- 要同步檢查的地方：兩個 workflow、`README.md`、`.vscode/launch.json`（寫死 `src/main.mjs`、`src/build_graph.mjs`，路徑變了 F5 就失效）、各檔頭的用法註解。
+- `.vscode/launch.json` 有提交進 repo（`.gitignore` 只忽略 `.vscode/` 裡的其他檔案），Grep 與 `git ls-files` 看得到。但 Grep 工具與 `git ls-files` 都**不會看被 `.gitignore` 忽略的檔案**，所以搬檔後仍用 `grep -rn "<舊名>" . --exclude-dir=.git` 掃一次，並看 `git status --short --ignored` 有哪些被忽略的本機檔，以免漏掉。
 
 ## 指令
 
 ```bash
-node main.mjs                      # 日常增量：OpenAPI 取今日 + HTML 從 htmlLastComplete 前一天起補（至少重掃 3 天）；無狀態檔時回補 180 天
-node main.mjs --backfill 365       # 從今天往前 N 天，連已有的日子都重掃
-node main.mjs --from 2025-12-06 --to 2026-06-09 --no-api   # 只掃指定區間（含頭尾）；格式 YYYY-MM-DD 或 YYYYMMDD
-node main.mjs --reclassify --no-api --no-html              # 離線重算既有列的分類，並列出不再符合收錄條件的列
-node main.mjs --reclassify --prune --no-api --no-html      # 同上，並刪除那些列（--prune 必須搭配 --reclassify）
-node main.mjs --rescan 7 | --no-api | --no-html | --out <csv> --state <json>
+node src/main.mjs                      # 日常增量：OpenAPI 取今日 + HTML 從 htmlLastComplete 前一天起補（至少重掃 3 天）；無狀態檔時回補 180 天
+node src/main.mjs --backfill 365       # 從今天往前 N 天，連已有的日子都重掃
+node src/main.mjs --from 2025-12-06 --to 2026-06-09 --no-api   # 只掃指定區間（含頭尾）；格式 YYYY-MM-DD 或 YYYYMMDD
+node src/main.mjs --reclassify --no-api --no-html              # 離線重算既有列的分類，並列出不再符合收錄條件的列
+node src/main.mjs --reclassify --prune --no-api --no-html      # 同上，並刪除那些列（--prune 必須搭配 --reclassify）
+node src/main.mjs --rescan 7 | --no-api | --no-html | --out <csv> --state <json>
 
-node build_graph.mjs               # CSV → graph.html（不連網、不改 CSV）
-node build_graph.mjs --report      # 另外印出子公司／廠商抽取結果供人工檢查
+node src/build_graph.mjs               # data/ 的 CSV → _site/index.html（不連網、不改 CSV）
+node src/build_graph.mjs --report      # 另外印出子公司／廠商抽取結果供人工檢查
 ```
 
-環境變數：`GAP_MS`（MOPS 每日請求間隔，預設 3000）、`RETRY_MS`、`TWSE_URL`、`TPEX_URL`。
+預設的 CSV／state／樣板／輸出位置都由 `src/paths.mjs` 決定，與目前所在目錄無關；`--out`、`--state` 可覆寫。環境變數：`GAP_MS`（MOPS 每日請求間隔，預設 3000）、`RETRY_MS`、`TWSE_URL`、`TPEX_URL`。
 `--from/--to` 不能與 `--backfill` 併用、`--to` 不能單獨用、不套用 `--rescan`、不會讓進度倒退。
 
 ## 驗證（沒有測試框架）
 
-- 兩支腳本都可被 import（入口以 `process.argv[1] === fileURLToPath(import.meta.url)` 把關）。main 匯出 `classify`、`parseCsv`、`parseMopsHtml`、`normalizeApiRecord`、`isMopsListPage`；build_graph 匯出 `buildGraph`、`subsidiariesOf`、`vendorsOf`。用 `node --input-type=module -e` 動態 import 驗證邏輯（Windows 需 `file:///D:/...` 形式）。
+- 各模組都可單獨 import，`main.mjs`、`build_graph.mjs` 的入口以 `process.argv[1] === fileURLToPath(import.meta.url)` 把關。`classify.mjs` 匯出 `classify`、`FOLLOW_UP`；`csv.mjs` 匯出 `parseCsv`、`saveCsv`、`keyOf`；`sources.mjs` 匯出 `parseMopsHtml`、`normalizeApiRecord`、`isMopsListPage`、`normDate`、`normTime`、`fetchApi`、`fetchMopsDay`；`build_graph.mjs` 匯出 `buildGraph`、`subsidiariesOf`、`vendorsOf`。用 `node --input-type=module -e` 動態 import 驗證邏輯（Windows 需 `file:///D:/...` 形式）。
+- 改分類或重構後的對照法：同一批輸入跑新舊版，輸出應逐位元相同（`--reclassify` 在副本上跑完 CSV 不變；`build_graph --report --out <副本>` 去掉 `generatedAt` 後雜湊相同）。
 - 圖譜視覺檢查用無頭 Edge：`msedge --headless=new --screenshot=… --virtual-time-budget=9000 --window-size=W,H file:///…`。最小版面寬度約 492px；虛擬時間下 CSS transition 會讓「淡化」看似沒生效，測試副本要加 `*{transition:none!important}`。
 
 ## 資料流
 
 ```text
 OpenAPI（TWSE+TPEx，僅最新一天）──┐
-                                  ├→ classify → upsert → mops_security_events.csv ─→ build_graph.mjs ─→ graph.html
-MOPS ajax_t05st02（逐日 POST）────┘       └→ mops_security_state.json（進度游標）       （樣板 graph.template.html）
+                                  ├→ classify → upsert → data/mops_security_events.csv ─→ src/build_graph.mjs ─→ _site/index.html
+MOPS ajax_t05st02（逐日 POST）────┘       └→ data/mops_security_state.json（進度游標）       （樣板 web/graph.template.html）
 ```
 
-### 抓取與入庫（main.mjs）
+### 抓取與入庫（src/main.mjs、sources.mjs、csv.mjs）
 
 - **兩種來源互補**：OpenAPI 無日期參數、只有最新一天，條款為「第51款」格式；HTML 接口可查任何日期，但每列的完整說明、條款與詳細頁參數藏在隱藏欄位 `h{i}0..h{i}8`（`h{i}6` 條款數字、`h{i}8` 說明全文），連結由它們組成。API 來源的列沒有連結，等 HTML 重掃補上。`來源` 欄合併時為 `TWSE-API+MOPS-HTML`。TWSE 欄位名稱尾端有空白，用 `pick()` 取值。
 - **格式**：主鍵 `發言日期|發言時間|公司代號`；CSV 日期為民國年（`115/12/06`），state.json 與命令列用西元 ISO；CSV 為 UTF-8 BOM + CRLF，以 tmp + rename 原子寫入。
@@ -70,7 +96,7 @@ MOPS ajax_t05st02（逐日 POST）────┘       └→ mops_security_sta
 - **MOPS 每天的頁面含「前一日 17:30 以後」的訊息**，連週日也有資料，列的 `發言日期` 會跨到前一天。所以「某天 0 列」幾乎一定是異常；HTTP 200 的封鎖／維護頁若被當成「當天無重訊」，進度就會越過那天、資料悄悄漏掉。
 - **進度游標** `htmlLastComplete` 只推進到第一個失敗日的前一天，且最多到昨天。失敗日記在 state 的 `problems`，同一段重跑即補。
 
-### 分類規則（main.mjs 上方常數）
+### 分類規則（src/classify.mjs）
 
 - **收錄**：`EXCLUDE` 不中主旨，且 `INCLUDE` 中主旨**或** `STRONG_BODY` 中說明。刻意不限條款——資安事件分散在第 26／21／53／44／51／9 款等。比對前有三道防誤判：
   - `INCLUDE` 的 `資安` 前面不可接「增／合／投／融／出／獨／募／減／註」（避免「增資安傑特」「合資安排」）。
@@ -81,7 +107,7 @@ MOPS ajax_t05st02（逐日 POST）────┘       └→ mops_security_sta
 - **`其他`**：與資安有關、但不是事件的公告（例如智生活 2026-04-01 的資安檢測說明）。圖譜刻意不顯示，仍留在 CSV。
 - 改 `NEG_CUE`、`VENDOR_HELPER` 或關鍵詞後，除了看 `--reclassify` 的變動清單，也要逐筆看被改動列的原文（例：否定詞若漏了「不含」，「受影響範圍不含…個人資料」會被當成個資外洩）。
 
-### 圖譜（build_graph.mjs + graph.template.html）
+### 圖譜（src/build_graph.mjs + web/graph.template.html）
 
 - `build_graph.mjs` 把 CSV 轉成 `{nodes, links, events}`，取代樣板中的 `/*__GRAPH_DATA__*/`（需跳脫 `<` 與 U+2028／2029）。前端用 d3 v7.9.0（cdnjs，唯一的執行期外部依賴）。形狀編碼節點類型（圓＝上市櫃、方＝子公司、菱＝廠商），顏色編碼分類；另有表格視圖。
 - **關係抽取是啟發式、需人工維護**：子公司用 regex 從**主旨**抽；廠商只認 `VENDORS` 陣列（91APP、順立智慧／Cyberbiz、伊比薩、PayNow、統一資訊），比對**說明全文**；91APP 同時是上市公司，以 `listedCode` 併成同一節點。新廠商要手動加進 `VENDORS`，`--report` 會列出「委外供應鏈但沒點名已知廠商」的事件與公司名候選。
@@ -90,10 +116,10 @@ MOPS ajax_t05st02（逐日 POST）────┘       └→ mops_security_sta
 
 ## 部署
 
-- 排程與發布步驟以 `.github/workflows/update.yml`（每日抓資料、提交，再呼叫 deploy）與 `deploy.yml`（重建 `graph.html` 並發布 Pages，不抓資料）為準，設定步驟在 `README.md`，這裡不重複；改動它們時同步改 README。
+- 排程與發布步驟以 `.github/workflows/update.yml`（每日抓資料、提交，再呼叫 deploy）與 `deploy.yml`（重建 `_site/index.html` 並發布 Pages，不抓資料）為準，設定步驟在 `README.md`，這裡不重複；改動它們時同步改 README。
 - 兩個 workflow 的銜接有兩個容易改壞的地方：(1) 機器人用 `GITHUB_TOKEN` 推的 commit **不會觸發** `deploy.yml` 的 push 事件，所以 `update.yml` 必須用 `uses:` 直接呼叫它；(2) 被呼叫時 `actions/checkout` 預設拿的是「觸發當下」的 commit（機器人提交今天資料之前），所以 `deploy.yml` 的 checkout 必須明確指定 `ref: main`，否則部署出去會少一天資料。
 - 已定案：公開 repo ＋ GitHub Pages；**不附 LICENSE**（保留所有權利，使用者決定，不要自行新增）。
-- 只 commit `mops_security_events.csv` 與 `mops_security_state.json`；`graph.html` 列在 `.gitignore`，只經 Pages 發布。上線後 Actions 是主要寫入者，本機更新前先 `git pull`，避免 CSV 衝突。
+- 資料只 commit `data/mops_security_events.csv` 與 `data/mops_security_state.json`；`_site/` 列在 `.gitignore`，只經 Pages 發布。`deploy.yml` 的 push 觸發看 `web/**`、`src/**`、`data/mops_security_events.csv`，新增目錄或搬檔時要同步檢查。上線後 Actions 是主要寫入者，本機更新前先 `git pull`，避免 CSV 衝突。
 - 現況（2026-12-07）：repo 為 `abcd1236542000/mops-security-watch`，Pages 網址 `https://abcd1236542000.github.io/mops-security-watch/`，已實跑成功並由 Actions 每日更新。MOPS 沒有擋 GitHub 的 IP，但第一次實跑時有一次 30 秒逾時（重試成功）；若之後常逾時，考慮 self-hosted runner。
 - 本機在這台 Windows 上 `git push`／`pull` 可能遇到 SSL 憑證錯誤（git 內建憑證包不信任本機網路環境的憑證）；單次加 `-c http.sslBackend=schannel` 即可，不要關閉憑證驗證。
 - 舊的私人 artifact（slug `a60023dc-0ef8-43a0-b0be-6d91242570e5`）已被 Pages 取代，不再更新，可刪除；只有具備 claude-artifacts MCP 工具的 Claude Code 能操作它。
