@@ -23,6 +23,7 @@
  *   node main.mjs --rescan 7       # HTML 重掃 7 天（建議每週跑一次）
  *   node main.mjs --no-api | --no-html
  *   node main.mjs --reclassify --no-api --no-html   # 分類規則改過後，重算既有資料的分類（不連網）
+ *                                  # 並列出「不再符合收錄條件」的列；加 --prune 才會真的刪除
  *   node main.mjs --out events.csv --state state.json
  */
 import { readFile, writeFile, rename } from "node:fs/promises";
@@ -37,7 +38,15 @@ const TPEX_URL = process.env.TPEX_URL ?? "https://www.tpex.org.tw/openapi/v1/mop
 const MOPS_URL = "https://mopsov.twse.com.tw/mops/web/ajax_t05st02";
 const UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36";
 
-const INCLUDE = /資安|資通安全|資訊安全|網路攻擊|網路安全|駭客|勒索|入侵|DDoS|惡意程式|未經?授權存取|個資|資料外洩|外洩/i;
+// 「資安」二字常跨詞誤中：增資安傑特、合資安排（前一字與「資」組成財務詞），所以排除這些前綴
+const INCLUDE = /(?<![增合投融出獨募減註])資安|資通安全|資訊安全|網路攻擊|網路安全|駭客|勒索|入侵|DDoS|惡意程式|未經?授權存取|個資|資料外洩|外洩/i;
+// 公司名稱裡的「資訊安全／資安」不是事件（例：博斯資訊安全股份有限公司）；比對主旨前先剔除
+const NAME_NOISE = /(?:資訊安全|資通安全|資安)[^\s，。；、,;]{0,8}?(?:股份)?有限公司/g;
+// 否定句不是事件（例：ESG 指標「未發生重大資安事件」）；比對說明的強詞前先剔除
+const NEGATED = /(?:並?無|未曾?|沒有|尚未|並未)\s*發生\s*(?:任何|重大)?[^，。；、,;.]{0,12}/g;
+// 廠商只是被要求協助處理（「系統廠商協助處理」「會同廠商調查」「要求廠商清查」），不代表事件出在廠商；判斷委外供應鏈前先剔除。
+// MOPS 的說明會在換行處插入空白（例：「系統維 運廠商」），所以間隔字元允許空白。
+const VENDOR_HELPER = /(?:協助|會同|配合|聯繫|聯合|委請|要求)[^，。；、,;]{0,8}?(?:廠商|業者|供應商)|(?:廠商|業者|供應商)(?:協助|配合|共同)/g;
 const EXCLUDE = /(資安|資訊安全|資通安全)(長|主管|專責|委員)|異動|委員會|設置|任命|聘任|發言人/;
 // 主旨沒關鍵字時，改看「說明」全文是否含事件型強詞。不限條款：
 // 稽核 181 天資料發現資安事件分散在第 26／21／53／44／51／9 款，只認第 26 款會漏掉
@@ -110,11 +119,13 @@ function pick(obj, ...names) {
 
 export function classify({ 主旨, 說明 = "" }) {
   if (EXCLUDE.test(主旨)) return null;
-  const hit = INCLUDE.test(主旨) || STRONG_BODY.test(說明);
+  const hit = INCLUDE.test(主旨.replace(NAME_NOISE, "")) || STRONG_BODY.test(說明.replace(NEGATED, ""));
   if (!hit) return null;
   const text = 主旨 + 說明.slice(0, 300);
-  for (const [name, re] of CATEGORIES) if (re.test(text)) return name;
-  return "其他";
+  for (const [name, re] of CATEGORIES) {
+    if (re.test(name === "委外供應鏈" ? text.replace(VENDOR_HELPER, "") : text)) return name;
+  }
+  return "其他"; // 與資安有關但不是事件（例：資安檢測說明）；圖譜刻意不顯示
 }
 
 async function fetchWithRetry(url, opts = {}, { retries = 4, label = url } = {}) {
@@ -283,6 +294,7 @@ async function main() {
       "no-api": { type: "boolean", default: false },
       "no-html": { type: "boolean", default: false },
       reclassify: { type: "boolean", default: false },
+      prune: { type: "boolean", default: false },
     },
   });
 
@@ -295,6 +307,7 @@ async function main() {
     if (!d || isoDate(d) !== `${m[1]}-${m[2]}-${m[3]}`) die(`--${opt} 需為有效日期，格式 YYYY-MM-DD（例：2025-12-06），收到「${s}」`);
     return d;
   };
+  if (o.prune && !o.reclassify) die("--prune 需搭配 --reclassify");
   let rangeFrom = null, rangeTo = null;
   if (o.from || o.to) {
     if (o.backfill) die("--from／--to 不能和 --backfill 一起用");
@@ -313,12 +326,18 @@ async function main() {
 
   // --reclassify：分類規則改過之後，用已存的主旨＋說明重算既有列的分類（可搭配 --no-api --no-html，不連網）
   if (o.reclassify) {
-    const moved = {};
+    const moved = {}, dropped = [];
     for (const r of store.values()) {
       const cat = classify(r);
-      if (cat && cat !== r.分類) { const k = `${r.分類}→${cat}`; moved[k] = (moved[k] ?? 0) + 1; r.分類 = cat; }
+      if (!cat) { dropped.push(r); continue; } // 缺說明的列當初只可能靠主旨收錄，所以同樣依主旨重新判斷
+      if (cat !== r.分類) { const k = `${r.分類}→${cat}`; moved[k] = (moved[k] ?? 0) + 1; r.分類 = cat; }
     }
     log(`[info] 重算分類：${Object.values(moved).reduce((a, b) => a + b, 0)} 筆有變動`, moved);
+    if (dropped.length) {
+      log(`[warn] ${dropped.length} 筆不再符合收錄條件${o.prune ? "，已刪除" : "（加 --prune 才會刪除）"}：`);
+      for (const r of dropped) log(`  ${r.發言日期} ${r.公司名稱}｜${r.主旨.slice(0, 40)}`);
+      if (o.prune) for (const r of dropped) store.delete(keyOf(r));
+    }
   }
 
   /** upsert：新的就加；舊的若缺「說明／條款」就用 API 的補上 */
