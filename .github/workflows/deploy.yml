@@ -1,0 +1,62 @@
+name: deploy
+
+# 只負責「重建圖譜並發布到 GitHub Pages」，不抓資料。
+# graph.html 是產物，不提交進 repo，只透過 Pages 發布（見 .gitignore）。
+#
+# 觸發方式：
+#   - 手動（Actions → deploy → Run workflow）：改了樣板或分類規則、想立刻上線時
+#   - push 到 main 且動到樣板、建置程式或 CSV：本機改完 push 就自動上線
+#   - 被 update.yml 呼叫：每天抓完資料後
+# 注意：機器人（GITHUB_TOKEN）推的 commit 不會觸發 push，所以每日更新靠 update.yml 呼叫。
+
+on:
+  workflow_dispatch:
+  workflow_call:
+  push:
+    branches: [main]
+    paths:
+      - graph.template.html
+      - build_graph.mjs
+      - mops_security_events.csv
+      - .github/workflows/deploy.yml
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    # 同時只發布一次；排隊的不取消，每次都用最新的 main 重建，所以最後一次一定是最新的
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    steps:
+      # 明確指定 main：被 update.yml 呼叫時，預設會 checkout「觸發當下」的 commit，
+      # 那是機器人提交今天的資料之前的版本，部署出去會少一天資料。
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      - name: 重建圖譜
+        run: node build_graph.mjs
+
+      - name: 準備 Pages 內容
+        run: |
+          mkdir -p _site
+          cp graph.html _site/index.html
+
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: _site
+
+      - id: deployment
+        uses: actions/deploy-pages@v5

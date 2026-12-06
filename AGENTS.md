@@ -90,7 +90,8 @@ MOPS ajax_t05st02（逐日 POST）────┘       └→ mops_security_sta
 
 ## 部署
 
-- 排程與發布步驟以 `.github/workflows/update.yml` 為準，設定步驟在 `README.md`，這裡不重複；改動它們時同步改 README。
+- 排程與發布步驟以 `.github/workflows/update.yml`（每日抓資料、提交，再呼叫 deploy）與 `deploy.yml`（重建 `graph.html` 並發布 Pages，不抓資料）為準，設定步驟在 `README.md`，這裡不重複；改動它們時同步改 README。
+- 兩個 workflow 的銜接有兩個容易改壞的地方：(1) 機器人用 `GITHUB_TOKEN` 推的 commit **不會觸發** `deploy.yml` 的 push 事件，所以 `update.yml` 必須用 `uses:` 直接呼叫它；(2) 被呼叫時 `actions/checkout` 預設拿的是「觸發當下」的 commit（機器人提交今天資料之前），所以 `deploy.yml` 的 checkout 必須明確指定 `ref: main`，否則部署出去會少一天資料。
 - 已定案：公開 repo ＋ GitHub Pages；**不附 LICENSE**（保留所有權利，使用者決定，不要自行新增）。
 - 只 commit `mops_security_events.csv` 與 `mops_security_state.json`；`graph.html` 列在 `.gitignore`，只經 Pages 發布。上線後 Actions 是主要寫入者，本機更新前先 `git pull`，避免 CSV 衝突。
 - 現況（2026-12-07）：repo 為 `abcd1236542000/mops-security-watch`，Pages 網址 `https://abcd1236542000.github.io/mops-security-watch/`，已實跑成功並由 Actions 每日更新。MOPS 沒有擋 GitHub 的 IP，但第一次實跑時有一次 30 秒逾時（重試成功）；若之後常逾時，考慮 self-hosted runner。

@@ -38,16 +38,22 @@ node build_graph.mjs --report  # 另外印出子公司／廠商抽取結果供�
 1. 建立**公開** repo，把整個專案推上去。`mops_security_events.csv` 與 `mops_security_state.json` **都要一起推**（後者記錄抓到哪一天，沒有它第一次排程會從頭回補 180 天）。
 2. 到 repo 的 **Settings → Pages**，**Source** 選 **GitHub Actions**。
 3. 到 **Actions → update-data → Run workflow** 手動執行一次，確認 GitHub 上抓得到 MOPS（見下方「抓不到時」）。
-4. 成功後，Pages 網址會顯示在該次執行的 `deploy` job；之後每天台灣時間約 22:00 自動執行。
+4. 成功後，Pages 網址會顯示在該次執行的 `deploy` job；之後每天台灣時間約 22:00 自動執行。（只想重新發布、不抓資料時，到 **Actions → deploy → Run workflow**。）
 5. 若 `提交資料` 步驟出現 403，到 Settings → Actions → General → Workflow permissions，改選 **Read and write permissions**。
 
-## 每天自動更新做什麼
+## 兩個 workflow：更新資料、發布
 
-[`.github/workflows/update.yml`](.github/workflows/update.yml)：
+**[`update.yml`](.github/workflows/update.yml)（名稱 `update-data`）——更新資料**，每天排程＋可手動執行：
 
 1. 執行 `node main.mjs`（從上次完成日的前一天接著補，並重掃最近 3 天）。
 2. 有變動就 commit `mops_security_events.csv` 與 `mops_security_state.json`。
-3. 重建圖譜並發布到 GitHub Pages。`graph.html` 是產物，**不會**提交進 repo。
+3. 呼叫 `deploy.yml` 發布。
+
+**[`deploy.yml`](.github/workflows/deploy.yml)——重建圖譜並發布到 GitHub Pages**，**不抓資料**。`graph.html` 是產物，**不會**提交進 repo。觸發方式：
+
+- 手動（Actions → deploy → Run workflow）：改了樣板或分類規則、想立刻上線時。
+- push 到 `main` 且動到 `graph.template.html`、`build_graph.mjs`、`mops_security_events.csv`：本機改完 push 就自動上線。
+- 被 `update.yml` 呼叫：每天抓完資料後。機器人（`GITHUB_TOKEN`）推的 commit 不會觸發 push 事件，所以每日更新靠 `update.yml` 直接呼叫，不能省。
 
 若有日子抓取失敗，已抓到的資料仍會先提交，執行結果標示為失敗（你會收到通知信）；進度只推進到第一個失敗日的前一天，下次執行會自動補上。
 手動執行時可填「起日／迄日」補指定區間，例如補一段歷史資料。
@@ -59,7 +65,7 @@ node build_graph.mjs --report  # 另外印出子公司／廠商抽取結果供�
 GitHub 的執行環境在海外，MOPS 可能限制或封鎖這類來源。徵兆是 `抓取重訊` 步驟出現大量 `[warn] MOPS … 失敗`，或 `回應不像重訊列表，視為失敗`。處理方式二選一：
 
 - **在自己的電腦上跑**：到 Settings → Actions → Runners 新增 self-hosted runner，再把 workflow 的 `runs-on: ubuntu-latest` 改成 `self-hosted`。公開 repo 使用 self-hosted runner 有風險，請在 Settings → Actions → General 把 fork 的 workflow 設為需要核准；本 workflow 只由排程與手動觸發，不會被 fork 的 PR 觸發。
-- **不用 Actions 抓資料**：改用 Windows 工作排程器在本機每天執行 `node main.mjs`，再 `git push`。此時 workflow 要改成「有 push 就只重建並發布 Pages」：把 `抓取重訊`、`提交資料`、`若抓取有失敗…` 三個步驟移除，並加上 `on: push`（限定路徑 `mops_security_events.csv`）。
+- **不用 Actions 抓資料**：改用 Windows 工作排程器在本機每天執行 `node main.mjs`，再 `git push`。`deploy.yml` 在 push 到 CSV 時會自動重建並發布，所以只要停用 `update-data`（Actions 頁面 → update-data → Disable workflow，或移除 `update.yml` 的 `schedule`）。
 
 ## 授權
 
