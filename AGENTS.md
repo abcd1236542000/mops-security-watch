@@ -130,7 +130,7 @@ MOPS ajax_t05st02（逐日 POST）────┘       └→ data/mops_securit
 - **`deploy.yml` 分成 `build`（建置並上傳成品）與 `deploy`（`deploy-pages`）兩個 job，`concurrency` 放在 workflow 層**（只放 deploy job 的話，兩份 run 的建置與發布順序可能不同，舊成品會蓋掉新的；放在被呼叫的 workflow 最上層，經 `update.yml` 呼叫時照常運作，2026-12-07 手動跑 update-data 實測）。這是為了避開 `deploy-pages` 的偶發失敗：合在同一個 job 時，剛上傳完 0.3 秒就去查，偶爾回「Found 0 artifact(s)」而報 `No artifacts named "github-pages"`（上游 actions/deploy-pages#451，未修；2026-12-07 遇到一次），而且按 Re-run 會再上傳第二份成品、報「Multiple artifacts」。拆開後 `deploy` 失敗時，Re-run 失敗的 job 只會重做 deploy、沿用已上傳的成品（實測：對成功的 run 單獨重跑 deploy，日誌是「Found 1 artifact(s)」、build 沒有重做，成品仍只有 1 份）。**拆 job 能否根治未證實**：這是低頻的偶發問題，上游沒有修正，只有別的 repo 回報拆開後沒再發生；拆開後也還沒遇過真的失敗，所以「Re-run 失敗的 job 能救回來」只實測過成功的情形。若仍失敗：先 Re-run 失敗的 job，不行再用 `gh workflow run deploy.yml --ref main` 開新的 run；要加重試的話只重試 `deploy-pages` 步驟（`continue-on-error` ＋ 間隔 5／20／60 秒），**不可重試上傳**。另有偶發的「Deployment failed, try again later」（拆開前遇過兩次，網站此時仍是上一版），處理方式同上。
 - 已定案：公開 repo ＋ GitHub Pages；**不附 LICENSE**（保留所有權利，使用者決定，不要自行新增）。
 - 資料只 commit `data/mops_security_events.csv` 與 `data/mops_security_state.json`；`_site/` 列在 `.gitignore`，只經 Pages 發布。`deploy.yml` 的 push 觸發看 `web/**`、`src/**`、`data/mops_security_events.csv`，新增目錄或搬檔時要同步檢查。上線後 Actions 是主要寫入者，本機更新前先 `git pull`，避免 CSV 衝突。
-- 現況（2026-12-07）：repo 為 `abcd1236542000/mops-security-watch`，Pages 網址 `https://abcd1236542000.github.io/mops-security-watch/`，已實跑成功並由 Actions 每日更新。MOPS 沒有擋 GitHub 的 IP，但第一次實跑時有一次 30 秒逾時（重試成功）；若之後常逾時，考慮 self-hosted runner。
+- 現況（2026-12-07）：repo 為 `abcd1236542000/mops-security-watch`，Pages 網址 `https://abcd1236542000.github.io/mops-security-watch/`，已實跑成功（都是手動觸發；排程從未自動觸發過，見已知問題 6）。MOPS 沒有擋 GitHub 的 IP，但第一次實跑時有一次 30 秒逾時（重試成功）；若之後常逾時，考慮 self-hosted runner。
 - 本機在這台 Windows 上 `git push`／`pull` 可能遇到 SSL 憑證錯誤（git 內建憑證包不信任本機網路環境的憑證）；單次加 `-c http.sslBackend=schannel` 即可，不要關閉憑證驗證。
 - 舊的私人 artifact（slug `a60023dc-0ef8-43a0-b0be-6d91242570e5`）已被 Pages 取代，不再更新，可刪除；只有具備 claude-artifacts MCP 工具的 Claude Code 能操作它。
 
@@ -141,6 +141,7 @@ MOPS ajax_t05st02（逐日 POST）────┘       └→ data/mops_securit
 3. 分類是單一標籤，同一事件含多種性質時只顯示優先序最高者。
 4. 委外供應鏈的關鍵字（`委外|廠商|供應商|合作夥伴`）太寬，有兩筆已知誤判，**使用者 2026-12-07 決定不修**：盛群 2024-12-18（「委外資安公司」是通報與處理方，不是肇事方）、萬潤 2025-05-18（「廠商資料」只是名詞），兩者實際應為直接攻擊。`--report` 會把它們列在「沒點名已知廠商」裡，不必再當新問題查。同類的盟立 2020-06-07（「與客戶及供應商資訊系統連結改採離線」是應變措施）經使用者判斷應為直接攻擊，已用 `VENDOR_HELPER` 的「供應商系統…離線／隔離」修掉；盛群、萬潤仍不修。若日後要修：在 `VENDOR_HELPER` 加處理方的寫法並處理名詞用法，驗證方式同「入侵」那次（合成句＋全表重算只動到目標列）。
 5. 收錄關鍵詞沒有的寫法會漏收，而且無從事後發現：CSV 只存收錄的列，沒收的當天資料不留。2026-12-07 才補上「遭駭」（宏碁 2021-10-19 的說明只寫「遭駭」，沒有駭客／攻擊等收錄詞，原本是靠否定句「未外洩」裡的「外洩」才碰巧被收進來；否定修好後若沒補這個詞，這筆真實事件會被當成不收錄）。改收錄規則後，已抓過的歷史區間要用 `--from/--to` 重掃才會補回新規則能收的列。
+6. **GitHub Actions 的排程（`schedule`）在這個 repo 從未觸發過**（2026-12-07 實測）。`update.yml` 的 `0 14 * * *`、改成整點（UTC 16:00）與非整點（17:52、18:13）都沒跑；另用只印時間的 `*/5 * * * *` 探針 workflow 測了約 30 分鐘也沒跑，Disable → Enable 之後也沒用。全 repo 的 `event=schedule` run 是 0 筆（`gh run list --workflow update.yml --event schedule`），`workflow_dispatch` 手動觸發則一律正常。設定逐項符合官方規定（檔案在預設分支、非 fork、公開、狀態 active、Actions 已啟用），Actions 頁面也沒有任何提示。社群有多個症狀相同的回報（新 repo、手動可跑但排程從不觸發），沒有確認的修法。**所以目前沒有每日自動更新，要靠手動 `gh workflow run update.yml --ref main`**；資料更新到哪天看 state 的 `htmlLastComplete`。成因是否在 GitHub 端**未證實**；要追就聯絡 GitHub Support，或改由外部定時器呼叫 `workflow_dispatch`。日常增量每次至少重掃 3 天，所以漏跑幾天仍補得回來。排程恢復的跡象是出現 `event=schedule` 的 run。
 
 ## 維護本文件
 
