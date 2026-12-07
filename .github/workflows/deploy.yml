@@ -20,21 +20,24 @@ on:
       - data/mops_security_events.csv
       - .github/workflows/deploy.yml
 
+# 整支 workflow 一次只跑一份（進行中的不取消）：建置與發布分成兩個 job 後，concurrency 必須放在這一層，
+# 不能只放在 deploy job——否則兩份 run 的建置先後完成的順序，可能和發布順序不同，舊的成品蓋掉新的。
+# 每次都用最新的 main 重建，所以最後一次一定是最新的。
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+# 建置與發布分成兩個 job（官方建議「deploy-pages 放在獨立的 job」）。
+# 原本合在同一個 job 時，upload-pages-artifact 剛上傳完、deploy-pages 隨即查 artifact，
+# 偶爾查到 0 個而失敗（actions/deploy-pages#451，上游未修）；分開後 deploy 是下一個 job 才開始，間隔拉長，
+# 回報者說拆開後不再發生。另外 deploy 失敗時 Re-run 失敗的 job 只會重做 deploy、沿用已上傳的成品，
+# 不會再上傳第二份而報「Multiple artifacts」。
 jobs:
-  deploy:
+  build:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 10
     permissions:
       contents: read
-      pages: write
-      id-token: write
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    # 同時只發布一次；排隊的不取消，每次都用最新的 main 重建，所以最後一次一定是最新的
-    concurrency:
-      group: pages
-      cancel-in-progress: false
     steps:
       # 明確指定 main：被 update.yml 呼叫時，預設會 checkout「觸發當下」的 commit，
       # 那是機器人提交今天的資料之前的版本，部署出去會少一天資料。
@@ -53,5 +56,16 @@ jobs:
         with:
           path: _site
 
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
       - id: deployment
         uses: actions/deploy-pages@v5
