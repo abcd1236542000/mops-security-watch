@@ -1,0 +1,17 @@
+name: cron-test
+
+# 【暫時】只為診斷這個 repo 的排程（schedule）有沒有在觸發：每 5 分鐘印一次時間。
+# 不碰資料、不呼叫 deploy、不需要任何權限。查出原因後就刪除這個檔案。
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - run: echo "event=${{ github.event_name }} at $(date -u +%FT%TZ)"
