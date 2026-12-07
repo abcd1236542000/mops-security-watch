@@ -143,6 +143,10 @@ export async function fetchMopsDay(d) {
     headers: { "Content-Type": "application/x-www-form-urlencoded", Referer: "https://mopsov.twse.com.tw/mops/web/t05st02" },
   }, { label: `MOPS ${isoDate(d)}` });
   if (html == null) return null;
+  if (!isMopsListPage(html) && isMopsNoData(html, d)) {
+    log(`[info] MOPS ${isoDate(d)} 當天沒有任何重訊（MOPS 明確回覆查無資料）`);
+    return [];
+  }
   if (!isMopsListPage(html)) {
     // 被擋 IP、維護、改版時，MOPS 可能回 HTTP 200 的錯誤頁；不攔的話會被當成「當天沒有重訊」，進度游標就越過那天，資料悄悄漏掉
     const text = html.replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>|<[^>]+>/gi, " ").replace(/\s+/g, " ").trim();
@@ -152,5 +156,16 @@ export async function fetchMopsDay(d) {
   return parseMopsHtml(html);
 }
 
-/** 正常的列表頁一定有「發言日期」表頭——連週日也有（每頁含前一日 17:30 以後的訊息），所以不是靠「有幾列」判斷 */
+/** 正常的列表頁一定有「發言日期」表頭——週日通常也有（每頁含前一日 17:30 以後的訊息），所以不是靠「有幾列」判斷 */
 export const isMopsListPage = (html) => /發言日期/.test(html);
+
+/**
+ * 當天（連同前一日 17:30 以後）真的一則重訊都沒有時，MOPS 不給空表格，而是回「查無112/05/21之重大訊息資料」
+ * （實例：2023-05-21 週日，前一晚週六也沒有；隔天週一的頁面也不含任何 5/21 的訊息）。
+ * 這是有效的「零則」，不是封鎖頁；但訊息裡的日期必須和請求的日期完全相符，免得把別的錯誤頁當成空。
+ */
+export function isMopsNoData(html, d) {
+  const m = html.match(/查無\s*(\d{2,3})\s*\/\s*(\d{2})\s*\/\s*(\d{2})\s*之重大訊息資料/);
+  const { y, m: mm, d: dd } = toRoc(d);
+  return !!m && m[1] === y && m[2] === mm && m[3] === dd;
+}
