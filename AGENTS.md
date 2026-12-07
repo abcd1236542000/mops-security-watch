@@ -52,6 +52,7 @@ docs/   CHANGELOG.md
 - 只改 `web/graph.template.html`，不改 `_site/index.html`（產物）。原始碼不要貼入裸的 U+2028／2029，會弄壞 regex 字面值。
 - 子公司名稱只依 `及|、` 切分，不可依「和」（會切壞「和泰」）。
 - 前端 DOM 文字一律走 `textContent`；連結經 `safeUrl`，只允許 `https://mopsov.twse.com.tw/`。
+- 頂列右上角的 GitHub 圖示是樣板裡寫死的靜態 `<a>`（指向本 repo），不經 `safeUrl`；repo 改名或搬家時要同步改這個網址（連同 README 的網址）。
 
 ### 搬檔、改檔名
 
