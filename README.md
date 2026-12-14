@@ -2,7 +2,7 @@
 
 追蹤公開資訊觀測站（MOPS）上市、上櫃、興櫃、公發公司的**資安重大訊息**，整理成 CSV，並產生互動式關係圖譜：哪間公司、它的子公司、以及共同使用的第三方廠商，發生過資安事件。
 
-- 線上圖譜：`https://<你的帳號>.github.io/<repo 名稱>/`（部署後由 GitHub Pages 提供，每天自動更新）。有三種檢視：**時間分布**（預設；可左右拖曳、縮放的時間軸散布圖，看事件發生的時間與數量）、**圖譜**（誰和誰有關係）、**表格**
+- 線上圖譜：`https://<你的帳號>.github.io/<repo 名稱>/`（部署後由 GitHub Pages 提供，每 6 小時自動更新）。有三種檢視：**時間分布**（預設；可左右拖曳、縮放的時間軸散布圖，看事件發生的時間與數量）、**圖譜**（誰和誰有關係）、**表格**
 - 資料：[`data/mops_security_events.csv`](data/mops_security_events.csv)（UTF-8 含 BOM，可直接用 Excel 開啟）
 
 > 資料取自公開資訊觀測站的公開重訊。事件分類與關係企業是由程式依重訊文字**自動判斷**，可能有誤或遺漏，請以重訊原文為準（CSV 的「連結」欄可直接開啟原文）。
@@ -48,12 +48,12 @@ docs/   CHANGELOG.md                                           變更紀錄
 1. 建立**公開** repo，把整個專案推上去。`data/mops_security_events.csv` 與 `data/mops_security_state.json` **都要一起推**（後者記錄抓到哪一天，沒有它第一次排程會從頭回補 180 天）。
 2. 到 repo 的 **Settings → Pages**，**Source** 選 **GitHub Actions**。
 3. 到 **Actions → update-data → Run workflow** 手動執行一次，確認 GitHub 上抓得到 MOPS（見下方「抓不到時」）。
-4. 成功後，Pages 網址會顯示在該次執行的 `deploy` job；之後每天台灣時間約 22:00 自動執行。（只想重新發布、不抓資料時，到 **Actions → deploy → Run workflow**。）
+4. 成功後，Pages 網址會顯示在該次執行的 `deploy` job；之後每 6 小時自動執行一次（台灣時間約 04:00、10:00、16:00、22:00）。（只想重新發布、不抓資料時，到 **Actions → deploy → Run workflow**。）
 5. 若 `提交資料` 步驟出現 403，到 Settings → Actions → General → Workflow permissions，改選 **Read and write permissions**。
 
 ## 兩個 workflow：更新資料、發布
 
-**[`update.yml`](.github/workflows/update.yml)（名稱 `update-data`）——更新資料**，每天排程＋可手動執行：
+**[`update.yml`](.github/workflows/update.yml)（名稱 `update-data`）——更新資料**，每 6 小時排程＋可手動執行：
 
 1. 執行 `node src/main.mjs`（從上次完成日的前一天接著補，並重掃最近 3 天）。
 2. 有變動就 commit `data/mops_security_events.csv` 與 `data/mops_security_state.json`。
@@ -63,12 +63,12 @@ docs/   CHANGELOG.md                                           變更紀錄
 
 - 手動（Actions → deploy → Run workflow）：改了樣板或分類規則、想立刻上線時。
 - push 到 `main` 且動到 `web/`、`src/`、`data/mops_security_events.csv`：本機改完 push 就自動上線。
-- 被 `update.yml` 呼叫：每天抓完資料後。機器人（`GITHUB_TOKEN`）推的 commit 不會觸發 push 事件，所以每日更新靠 `update.yml` 直接呼叫，不能省。
+- 被 `update.yml` 呼叫：每次抓完資料後。機器人（`GITHUB_TOKEN`）推的 commit 不會觸發 push 事件，所以排程更新靠 `update.yml` 直接呼叫，不能省。
 
 若有日子抓取失敗，已抓到的資料仍會先提交，執行結果標示為失敗（你會收到通知信）；進度只推進到第一個失敗日的前一天，下次執行會自動補上。
 手動執行時可填「起日／迄日」補指定區間，例如補一段歷史資料。
 
-排程時間以 UTC 設定（`0 14 * * *`），GitHub 的排程可能延遲數分鐘到數十分鐘，這是正常的。
+排程時間以 UTC 設定（`0 2,8,14,20 * * *`，即每 6 小時一次），GitHub 的排程可能延遲數分鐘到數十分鐘，這是正常的。每次都是增量（至少重掃最近 3 天），沒有新資料就不會產生 commit；`concurrency` 保證同時只會有一份在跑。
 
 ## 抓不到時
 

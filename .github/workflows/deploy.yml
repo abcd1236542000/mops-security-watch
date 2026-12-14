@@ -6,8 +6,8 @@ name: deploy
 # 觸發方式：
 #   - 手動（Actions → deploy → Run workflow）：改了樣板或分類規則、想立刻上線時
 #   - push 到 main 且動到樣板、建置程式或 CSV：本機改完 push 就自動上線
-#   - 被 update.yml 呼叫：每天抓完資料後
-# 注意：機器人（GITHUB_TOKEN）推的 commit 不會觸發 push，所以每日更新靠 update.yml 呼叫。
+#   - 被 update.yml 呼叫：每次抓完資料後（每 6 小時一次）
+# 注意：機器人（GITHUB_TOKEN）推的 commit 不會觸發 push，所以排程更新靠 update.yml 呼叫。
 
 on:
   workflow_dispatch:

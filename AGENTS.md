@@ -125,7 +125,7 @@ MOPS ajax_t05st02（逐日 POST）────┘       └→ data/mops_securit
 
 ## 部署
 
-- 排程與發布步驟以 `.github/workflows/update.yml`（每日抓資料、提交，再呼叫 deploy）與 `deploy.yml`（重建 `_site/index.html` 並發布 Pages，不抓資料）為準，設定步驟在 `README.md`，這裡不重複；改動它們時同步改 README。
+- 排程與發布步驟以 `.github/workflows/update.yml`（每 6 小時抓資料、提交，再呼叫 deploy）與 `deploy.yml`（重建 `_site/index.html` 並發布 Pages，不抓資料）為準，設定步驟在 `README.md`，這裡不重複；改動它們時同步改 README。
 - 兩個 workflow 的銜接有兩個容易改壞的地方：(1) 機器人用 `GITHUB_TOKEN` 推的 commit **不會觸發** `deploy.yml` 的 push 事件，所以 `update.yml` 必須用 `uses:` 直接呼叫它；(2) 被呼叫時 `actions/checkout` 預設拿的是「觸發當下」的 commit（機器人提交今天資料之前），所以 `deploy.yml` 的 checkout 必須明確指定 `ref: main`，否則部署出去會少一天資料。
 - **`deploy.yml` 分成 `build`（建置並上傳成品）與 `deploy`（`deploy-pages`）兩個 job，`concurrency` 放在 workflow 層**（只放 deploy job 的話，兩份 run 的建置與發布順序可能不同，舊成品會蓋掉新的；放在被呼叫的 workflow 最上層，經 `update.yml` 呼叫時照常運作，2026-12-07 手動跑 update-data 實測）。這是為了避開 `deploy-pages` 的偶發失敗：合在同一個 job 時，剛上傳完 0.3 秒就去查，偶爾回「Found 0 artifact(s)」而報 `No artifacts named "github-pages"`（上游 actions/deploy-pages#451，未修；2026-12-07 遇到一次），而且按 Re-run 會再上傳第二份成品、報「Multiple artifacts」。拆開後 `deploy` 失敗時，Re-run 失敗的 job 只會重做 deploy、沿用已上傳的成品（實測：對成功的 run 單獨重跑 deploy，日誌是「Found 1 artifact(s)」、build 沒有重做，成品仍只有 1 份）。**拆 job 能否根治未證實**：這是低頻的偶發問題，上游沒有修正，只有別的 repo 回報拆開後沒再發生；拆開後也還沒遇過真的失敗，所以「Re-run 失敗的 job 能救回來」只實測過成功的情形。若仍失敗：先 Re-run 失敗的 job，不行再用 `gh workflow run deploy.yml --ref main` 開新的 run；要加重試的話只重試 `deploy-pages` 步驟（`continue-on-error` ＋ 間隔 5／20／60 秒），**不可重試上傳**。另有偶發的「Deployment failed, try again later」（拆開前遇過兩次，網站此時仍是上一版），處理方式同上。
 - 已定案：公開 repo ＋ GitHub Pages；**不附 LICENSE**（保留所有權利，使用者決定，不要自行新增）。
