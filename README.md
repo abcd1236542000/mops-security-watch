@@ -28,6 +28,7 @@ node src/main.mjs --from 2025-12-06 --to 2026-06-09 --no-api   # 補指定區間
 node src/main.mjs --backfill 365   # 從今天往前重掃 365 天
 node src/build_graph.mjs           # CSV → _site/index.html（用瀏覽器直接開啟）
 node src/build_graph.mjs --report  # 另外印出子公司／廠商抽取結果供人工檢查
+node --test test/vendors.test.mjs  # 驗證廠商關係的抽取（不連網、不改檔）
 ```
 
 每天之間隔 3 秒以避免對 MOPS 造成負擔，掃一年約 20 分鐘。**整輪結束才寫入 CSV，請勿中途中斷。**

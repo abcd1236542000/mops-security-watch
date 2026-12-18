@@ -4,7 +4,7 @@ This file provides guidance to coding agents (Claude Code, Codex, Cursor, Copilo
 
 ## 專案概述
 
-追蹤公開資訊觀測站（MOPS）上市櫃／興櫃／公發公司的資安重大訊息，存成 `data/mops_security_events.csv`，並產生「哪間公司、關係企業、共同廠商出過資安事件」的互動式圖譜 `_site/index.html`。零依賴 Node 18+（`.mjs`），沒有 package.json、build、lint 與自動化測試。
+追蹤公開資訊觀測站（MOPS）上市櫃／興櫃／公發公司的資安重大訊息，存成 `data/mops_security_events.csv`，並產生「哪間公司、關係企業、共同廠商出過資安事件」的互動式圖譜 `_site/index.html`。零依賴 Node 18+（`.mjs`），沒有 package.json、build、lint；測試只有廠商抽取一組（Node 內建 `node:test`，零依賴，見〈廠商抽取〉）。
 
 回覆與文件一律用**正體中文（台灣）**，程式註解與 log 也是中文。`README.md` 給外部讀者；本檔給 coding agent；變更歷史在 `docs/CHANGELOG.md`。
 
@@ -13,6 +13,7 @@ This file provides guidance to coding agents (Claude Code, Codex, Cursor, Copilo
 ```text
 data/   mops_security_events.csv、mops_security_state.json   資料與進度游標（提交進 repo）
 src/    程式（見下表）
+test/   vendors.test.mjs                                       廠商抽取的驗證（node:test）
 web/    graph.template.html                                    圖譜網頁樣板（唯一要手改的網頁檔）
 _site/  index.html                                             產物，不提交，經 GitHub Pages 發布
 docs/   CHANGELOG.md
@@ -26,6 +27,7 @@ docs/   CHANGELOG.md
 | `src/csv.mjs` | CSV 讀寫、主鍵 `keyOf` |
 | `src/util.mjs` | log／進度列、等待、日期 |
 | `src/paths.mjs` | 各檔案位置，以此檔為基準，所以從哪個目錄執行都一樣 |
+| `src/vendors.mjs` | 第三方廠商抽取（語法線索）、實體合併、對應上市櫃節點，純函式、不碰網路與檔案 |
 | `src/build_graph.mjs` | CSV → 圖譜資料 → 套進樣板，輸出 `_site/index.html` |
 
 ## 守則（改程式前先讀）
@@ -54,6 +56,20 @@ docs/   CHANGELOG.md
 - 前端 DOM 文字一律走 `textContent`；連結經 `safeUrl`，只允許 `https://mopsov.twse.com.tw/`。
 - 頂列右上角的 GitHub 圖示是樣板裡寫死的靜態 `<a>`（指向本 repo），不經 `safeUrl`；repo 改名或搬家時要同步改這個網址（連同 README 的網址）。
 
+### 廠商抽取
+
+廠商關係由 `src/vendors.mjs` 從重訊文字的語法抽出，**不維護廠商名單**。新廠商出現時不要把名字加進任何清單，要讓規則抽得到。
+
+- **改規則（`src/vendors.mjs`）的流程**：先在 `test/vendors.test.mjs` 補一句合成句（漏抓補正例、誤抓補負例，必要時加歷史實列的黃金案例）並確認它變紅 → 改規則 → `node --test test/vendors.test.mjs` 全綠 → 用同一份 CSV 跑改前（`git show HEAD:src/…` 存成副本）與改後的 `buildGraph`，逐事件比對 `vendors`，**只有預期的列變動**才算完成（做法同〈驗證〉的對照法；不要只看測試綠燈）。
+- **新增或修改任何規則後，做突變檢查**：在暫存副本上拿掉那條規則，至少要有一個測試變紅；沒有就代表那條規則沒被保護，補測試。（2026-12-18 實做時就發現「名稱含資安字樣」那條沒有測試，被別條規則掩蓋。）
+- **資料更新後**（尤其日常增量抓進新事件）：跑 `node src/build_graph.mjs --report`，看〈廠商關係〉有沒有不像廠商的名稱，看〈有廠商字樣但沒抽到〉有沒有寫得明確的公司名；測試的全表不變式（懸空連結、自連、每則 ≤4 家、名稱須出現在客戶事件原文）失敗時，先判斷是新寫法讓規則誤抓，還是不變式本身該調整，不要直接放寬斷言。
+- **刻意保守，寧可漏、不要錯**：名稱只收帶「股份有限公司／有限公司」的全名與英數字裸名；**不收裸的中文詞**（實測「協助處理」「通知」「維運」都會被當成廠商）；協助處理方（資安／鑑識／顧問／檢測／調查／MDR）、子公司、本公司不是肇事廠商。漏抓的代價是少一條線（`--report` 看得到），誤抓是把別人的事件算到無辜的公司頭上。
+- **合併只靠「全名相同」與「英文名相同」**。中文簡稱（「以下稱宏碁」）不參與合併，否則不同公司共用簡稱會被併在一起。對應上市櫃節點的界線：發言公司簡稱 ≥3 字、廠商名多出的字 ≤3（「遠東新世紀資訊」不會併進「遠東新」）。放寬任何一個界線都要有測試。
+- `VENDOR_PRODUCTS` 只放「文字抽不出公司名、只寫產品名」的別名（目前只有 Commerce Cloud → 91APP），不是廠商名單。
+- 黃金案例只用**已過去的事件**（新資料不會改變它們），不要把筆數、日期範圍寫進斷言。歷史列被 `--reclassify --prune` 刪掉時，測試會明確報「找不到」，要換案例而不是刪斷言。
+- 測試**沒有接進 CI**（`update.yml`／`deploy.yml` 都不跑）：刻意的，資料更新帶進新寫法時不該讓整條發布流程被擋住。所以提交前要在本機跑。要接進 CI 時，建議只放在 `push` 觸發的路徑，不放在排程呼叫的路徑（未實測）。
+- 已知限制：說明沒寫廠商名的事件（「網站代管廠商」「廠商通知」）抽不到，這是資料本身的限制；只寫產品名而不在 `VENDOR_PRODUCTS` 的也抽不到；廠商在不同事件各用不同全名又沒有共同英文名時會變成兩個節點（可見、可手動處理，比誤併安全）。
+
 ### 搬檔、改檔名
 
 - 要同步檢查的地方：兩個 workflow、`README.md`、`.vscode/launch.json`（寫死 `src/main.mjs`、`src/build_graph.mjs`，路徑變了 F5 就失效）、各檔頭的用法註解。
@@ -71,14 +87,17 @@ node src/main.mjs --rescan 7 | --no-api | --no-html | --out <csv> --state <json>
 
 node src/build_graph.mjs               # data/ 的 CSV → _site/index.html（不連網、不改 CSV）
 node src/build_graph.mjs --report      # 另外印出子公司／廠商抽取結果供人工檢查
+
+node --test test/vendors.test.mjs      # 廠商抽取的驗證（合成句＋歷史實列＋全表不變式），不連網、不改任何檔
 ```
 
 預設的 CSV／state／樣板／輸出位置都由 `src/paths.mjs` 決定，與目前所在目錄無關；`--out`、`--state` 可覆寫。環境變數：`GAP_MS`（MOPS 每日請求間隔，預設 3000）、`RETRY_MS`、`TWSE_URL`、`TPEX_URL`。
 `--from/--to` 不能與 `--backfill` 併用、`--to` 不能單獨用、不套用 `--rescan`、不會讓進度倒退。
 
-## 驗證（沒有測試框架）
+## 驗證
 
-- 各模組都可單獨 import，`main.mjs`、`build_graph.mjs` 的入口以 `process.argv[1] === fileURLToPath(import.meta.url)` 把關。`classify.mjs` 匯出 `classify`、`FOLLOW_UP`；`csv.mjs` 匯出 `parseCsv`、`saveCsv`、`keyOf`；`sources.mjs` 匯出 `parseMopsHtml`、`normalizeApiRecord`、`isMopsListPage`、`isMopsNoData`、`normDate`、`normTime`、`fetchApi`、`fetchMopsDay`；`build_graph.mjs` 匯出 `buildGraph`、`subsidiariesOf`、`vendorsOf`。用 `node --input-type=module -e` 動態 import 驗證邏輯（Windows 需 `file:///D:/...` 形式）。
+- 廠商抽取有測試：`node --test test/vendors.test.mjs`，規範見〈守則 → 廠商抽取〉。其餘（抓取、分類、圖譜前端）沒有自動化測試，靠下面的對照法。
+- 各模組都可單獨 import，`main.mjs`、`build_graph.mjs` 的入口以 `process.argv[1] === fileURLToPath(import.meta.url)` 把關。`classify.mjs` 匯出 `classify`、`FOLLOW_UP`；`csv.mjs` 匯出 `parseCsv`、`saveCsv`、`keyOf`；`sources.mjs` 匯出 `parseMopsHtml`、`normalizeApiRecord`、`isMopsListPage`、`isMopsNoData`、`normDate`、`normTime`、`fetchApi`、`fetchMopsDay`；`vendors.mjs` 匯出 `extractVendors`、`buildVendorIndex`、`VENDOR_PRODUCTS`、`VENDOR_CUE`；`build_graph.mjs` 匯出 `buildGraph`、`subsidiariesOf`。用 `node --input-type=module -e` 動態 import 驗證邏輯（Windows 需 `file:///D:/...` 形式）。
 - 改分類或重構後的對照法：同一批輸入跑新舊版，輸出應逐位元相同（`--reclassify` 在副本上跑完 CSV 不變；`build_graph --report --out <副本>` 去掉 `generatedAt` 後雜湊相同）。
 - 圖譜視覺檢查用無頭 Edge：`msedge --headless=new --screenshot=… --virtual-time-budget=9000 --window-size=W,H file:///…`。最小版面寬度約 492px；虛擬時間下 CSS transition 會讓「淡化」看似沒生效，測試副本要加 `*{transition:none!important}`。
 
@@ -119,7 +138,7 @@ MOPS ajax_t05st02（逐日 POST）────┘       └→ data/mops_securit
 ### 圖譜（src/build_graph.mjs + web/graph.template.html）
 
 - `build_graph.mjs` 把 CSV 轉成 `{nodes, links, events}`，取代樣板中的 `/*__GRAPH_DATA__*/`（需跳脫 `<` 與 U+2028／2029）。前端用 d3 v7.9.0（cdnjs，唯一的執行期外部依賴）。形狀編碼節點類型（圓＝上市櫃、方＝子公司、菱＝廠商），顏色編碼分類；另有表格視圖。
-- **關係抽取是啟發式、需人工維護**：子公司用 regex 從**主旨**抽；廠商只認 `VENDORS` 陣列（91APP、順立智慧／Cyberbiz、伊比薩、PayNow、統一資訊），比對**說明全文**；91APP 同時是上市公司，以 `listedCode` 併成同一節點。新廠商要手動加進 `VENDORS`，`--report` 會列出「委外供應鏈但沒點名已知廠商」的事件與公司名候選。
+- **關係抽取是啟發式**：子公司用 regex 從**主旨**抽；廠商由 `src/vendors.mjs` 從**主旨＋說明**的語法抽出（「委由／委託 X 提供…」「廠商／供應商 X」＋別名「以下稱」），同一家的不同寫法合併，名稱以某發言公司簡稱開頭者併入該上市櫃節點（91APP、宏碁資訊就是這樣併成同一節點）。規則、界線與品質流程見〈守則 → 廠商抽取〉。`--report` 的〈有廠商字樣但沒抽到〉**涵蓋所有分類**，不只 `委外供應鏈`：廠商造成的外洩會歸 `個資外洩`（見分類規則），只看委外分類會漏掉（寬宏藝術 2026-12-17 就是這樣漏掉的）。廠商節點只在真的有外部關係時才建立；`events[].vendors` 是 `vendorId` 陣列，樣板靠它對到節點。
 - **時間分布檢視**（樣板內 `renderTime`，預設的第一個分頁）：噗浪式的時間軸，可左右拖曳、滾輪平移，Ctrl＋滾輪／雙指／＋－鈕縮放。一個點＝一則重訊，同一時段往上堆疊，堆疊高度＝則數（縱軸 `unit` 即每則的高度，點的位置直接對得上刻度）。狀態只有 `T.d0`（畫面左緣的日序）與 `T.ppd`（每天幾 px），時間單位由縮放決定（`autoGran`：≥9px/天用日、≥1 用週、否則月；`RANGE` 是各單位可用的縮放範圍，按單位鈕會把縮放調到適合的程度）。縱軸以整條時間軸的最大值為準，平移時才不會跳動。只套用分類篩選與搜尋，**不套用「期間」**（此檢視隱藏期間鈕，時間軸本身就是期間）；不另設色票，沿用 `.c0`–`.c2`。日期一律用 UTC 的「日序」運算，避免時區位移。平移時只重畫 SVG（rAF 合併），右側面板與標題停手 160ms 後才更新。數量是**重訊則數**，同一事件的後續說明也各算一則（空心點＝`後續說明`），圖上與面板都要保持這個說法。測試用的指標事件在無頭 Edge 可直接 `dispatchEvent(new PointerEvent(...))`。
 - 節點 id：上市櫃 `L:<公司代號>`、純廠商 `V:<id>`。節點顏色＝其事件最多的分類（同數取最新）；純廠商沒有自己的事件，沿用其客戶事件的主要分類。
 
@@ -137,7 +156,7 @@ MOPS ajax_t05st02（逐日 POST）────┘       └→ data/mops_securit
 ## 已知問題
 
 1. 「未經授權之異常存取」「未經授權讀取」「資料遭外流」不在個資外洩的 regex 內（2026-12-07 實測約 10 餘筆歸在委外供應鏈或直接攻擊，多為順立／葡眾相關與一零四的履歷外洩、五福的資料外流）。放寬會改變分布，使用者尚未同意。
-2. 部分委外事件的說明沒有點名廠商，無法連到廠商節點（2026-12-07 補進歷史資料前有 7 則：飛宏的網站代管廠商、永擎的外包廠商帳密外流，以及騰勢與中天／王品／瓦城的「廠商通知」；補進後另有智擎的官網代管廠商遭 DDoS、華碩與外部廠商共同開發原始碼，兩則確為委外事件，只是沒寫廠商名）。資料更新後仍應不定期重跑 `--report`，看有無新廠商。
+2. 部分委外事件的說明沒有點名廠商，無法連到廠商節點（2026-12-07 補進歷史資料前有 7 則：飛宏的網站代管廠商、永擎的外包廠商帳密外流，以及騰勢與中天／王品／瓦城的「廠商通知」；補進後另有智擎的官網代管廠商遭 DDoS、華碩與外部廠商共同開發原始碼，兩則確為委外事件，只是沒寫廠商名）。這類本來就抽不到（沒寫名稱）；資料更新後仍應不定期重跑 `--report`，看〈有廠商字樣但沒抽到〉有沒有寫得明確的名稱。
 3. 分類是單一標籤，同一事件含多種性質時只顯示優先序最高者。
 4. 委外供應鏈的關鍵字（`委外|廠商|供應商|合作夥伴`）太寬，有兩筆已知誤判，**使用者 2026-12-07 決定不修**：盛群 2024-12-18（「委外資安公司」是通報與處理方，不是肇事方）、萬潤 2025-05-18（「廠商資料」只是名詞），兩者實際應為直接攻擊。`--report` 會把它們列在「沒點名已知廠商」裡，不必再當新問題查。同類的盟立 2020-06-07（「與客戶及供應商資訊系統連結改採離線」是應變措施）經使用者判斷應為直接攻擊，已用 `VENDOR_HELPER` 的「供應商系統…離線／隔離」修掉；盛群、萬潤仍不修。若日後要修：在 `VENDOR_HELPER` 加處理方的寫法並處理名詞用法，驗證方式同「入侵」那次（合成句＋全表重算只動到目標列）。
 5. 收錄關鍵詞沒有的寫法會漏收，而且無從事後發現：CSV 只存收錄的列，沒收的當天資料不留。2026-12-07 才補上「遭駭」（宏碁 2021-10-19 的說明只寫「遭駭」，沒有駭客／攻擊等收錄詞，原本是靠否定句「未外洩」裡的「外洩」才碰巧被收進來；否定修好後若沒補這個詞，這筆真實事件會被當成不收錄）。改收錄規則後，已抓過的歷史區間要用 `--from/--to` 重掃才會補回新規則能收的列。

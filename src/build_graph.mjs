@@ -4,8 +4,8 @@
  *
  * 圖譜的實體與關係「全部來自重訊文字」，不引入外部知識，所以每條關係都有出處：
  *   - 子公司關係：主旨寫「代（重要）子公司 X 公告…」「X 子公司」→ 母公司 —子公司→ X
- *   - 委外廠商關係：說明／主旨點名的廠商（見 VENDORS）→ 受影響的企業
- *   說明沒點名廠商的委外事件，不會硬湊關係（報告會列出，方便日後補 VENDORS）。
+ *   - 委外廠商關係：從說明／主旨的語法抽出的廠商（見 vendors.mjs，不靠名單）→ 受影響的企業
+ *   說明沒點名廠商的委外事件，不會硬湊關係（--report 會列出「有廠商字樣但沒抽到」的事件供人工檢視）。
  *
  * 用法：
  *   node src/build_graph.mjs            # 產生 _site/index.html（用瀏覽器直接開啟即可）
@@ -18,16 +18,9 @@ import { parseArgs } from "node:util";
 import { fileURLToPath } from "node:url";
 import { parseCsv } from "./csv.mjs";
 import { CSV_PATH, TEMPLATE_PATH, GRAPH_PATH } from "./paths.mjs";
+import { extractVendors, buildVendorIndex, VENDOR_CUE } from "./vendors.mjs";
 
 // ---------- 設定 ----------------------------------------------------------
-/** 已知的第三方廠商。id 相同者視為同一節點；listedCode 表示該廠商本身也是上市櫃公司（合併成同一節點）。 */
-const VENDORS = [
-  { id: "91APP", name: "91APP", re: /91APP|Commerce\s*Cloud/i, listedCode: "6741" },
-  { id: "CYBERBIZ", name: "順立智慧（Cyberbiz）", re: /順立智慧|順立公司|Cyberbiz/i },
-  { id: "EBISA", name: "伊比薩", re: /伊比薩/ },
-  { id: "PAYNOW", name: "立吉富線上金流（PayNow）", re: /立吉富|PayNow/i },
-  { id: "UNIFIED_INFO", name: "統一資訊", re: /統一資訊/ },
-];
 const CATEGORIES = ["直接攻擊", "委外供應鏈", "個資外洩"]; // 顏色位置固定，不隨篩選改變
 /** 子公司名稱到此為止的字樣（之後是事件描述） */
 const STOP = /公告|說明|發布|發生|之線上|線上|電商|疑似|接獲|遭受|遭|資訊系統|資通安全|資訊安全|資安|網路(?:資安|攻擊|安全)|委外|之部|部分|部份|，|,/;
@@ -55,9 +48,6 @@ export function subsidiariesOf(subject) {
   return uniq(found.map((n) => n.replace(/之$/, "").replace(/^之/, "").trim()).filter((n) => n.length >= 2 && !NOT_A_NAME.test(n)));
 }
 
-/** 說明／主旨點名的廠商 id 清單 */
-export function vendorsOf(text) { return VENDORS.filter((v) => v.re.test(text)).map((v) => v.id); }
-
 // ---------- 建圖 ----------------------------------------------------------
 export function buildGraph(rows) {
   const nodes = new Map(); // id -> node
@@ -68,17 +58,16 @@ export function buildGraph(rows) {
   for (const r of rows) if (!listedByCode.has(r.公司代號)) listedByCode.set(r.公司代號, r.公司名稱);
   const getNode = (id, init) => nodes.get(id) ?? nodes.set(id, { events: [], ...init, id }).get(id);
   const addLink = (source, target, type) => { if (source !== target) linkSet.set(`${source}>${target}>${type}`, { source, target, type }); };
-  const vendorNodeId = (v) => (v.listedCode ? `L:${v.listedCode}` : `V:${v.id}`);
 
   // 先建立所有發言公司（上市櫃）節點
   for (const [code, name] of listedByCode) getNode(`L:${code}`, { name, type: "listed", code });
-  // 廠商節點（若廠商本身是上市櫃，合併進同一節點並標記）
-  for (const v of VENDORS) {
-    const id = vendorNodeId(v);
-    if (v.listedCode) { const n = nodes.get(id); if (n) { n.isVendor = true; n.vendorId = v.id; n.vendorName = v.name; } }
-    else getNode(id, { name: v.name, type: "vendor", isVendor: true, vendorId: v.id });
-  }
-  const vendorById = Object.fromEntries(VENDORS.map((v) => [v.id, v]));
+  // 廠商：從每則重訊的語法抽出，合併同一家的不同寫法，名稱以某發言公司簡稱開頭者併入該上市櫃節點
+  const vi = buildVendorIndex(rows.map((r) => extractVendors(r.主旨, r.說明)), listedByCode);
+  // 廠商節點只在「真的有外部關係」時才建立；廠商本身是上市櫃公司者，標記在同一個節點上
+  const markVendor = (v) => {
+    if (v.listedCode) { const n = nodes.get(v.nodeId); n.isVendor = true; n.vendorId = v.vendorId; n.vendorName = v.name; }
+    else getNode(v.nodeId, { name: v.name, type: "vendor", isVendor: true, vendorId: v.vendorId });
+  };
 
   // 子公司名稱 → 若與「另一家」上市櫃公司同名（前綴相符、至少 3 字）就併成同一節點
   const resolveSub = (parentCode, rawName) => {
@@ -99,15 +88,14 @@ export function buildGraph(rows) {
       addLink(announcer, s.id, "subsidiary");
       affected.push(s.id);
     }
-    const vend = vendorsOf(`${r.主旨}\n${r.說明}`);
     // 廠商自己發的重訊（發言公司就是該廠商）不算「受廠商牽連」
-    const vendExternal = vend.filter((id) => vendorNodeId(vendorById[id]) !== announcer);
+    const vendExternal = vi.rows[i].filter((v) => v.nodeId !== announcer);
     const targets = affected.length ? affected : [announcer];
-    for (const vid of vendExternal) for (const t of targets) addLink(vendorNodeId(vendorById[vid]), t, "vendor");
+    for (const v of vendExternal) { markVendor(v); for (const t of targets) addLink(v.nodeId, t, "vendor"); }
     const ev = {
       id: i, date: rocToIso(r.發言日期), time: r.發言時間, code: r.公司代號, company: r.公司名稱,
       category: r.分類, subject: r.主旨, desc: r.說明, url: r.連結, clause: r.符合條款, follow: r.後續說明 === "Y",
-      announcer, affected: uniq([announcer, ...affected]), vendors: vendExternal,
+      announcer, affected: uniq([announcer, ...affected]), vendors: vendExternal.map((v) => v.vendorId),
       groupWide: !subs.length && /及(?:重要)?子公司/.test(r.主旨),
     };
     events.push(ev);
@@ -154,18 +142,23 @@ function report(rows, g) {
   console.log("\n— 子公司併入上市櫃節點 —");
   for (const l of g.links.filter((l) => l.type === "subsidiary" && l.target.startsWith("L:"))) console.log(`  ${nm(l.source)} —子公司→ ${nm(l.target)}（上市櫃）`);
 
-  console.log("\n— 廠商關係 —");
-  for (const v of VENDORS) { const ls = g.links.filter((l) => l.type === "vendor" && l.source === (v.listedCode ? `L:${v.listedCode}` : `V:${v.id}`)); console.log(`  ${v.name}：${ls.length} 家 → ${ls.map((l) => nm(l.target)).join("、")}`); }
+  // 廠商關係（自動抽取）：每個廠商節點連到哪些客戶。看有沒有不像廠商的名稱混進來
+  console.log("\n— 廠商關係（自動抽取；請看有沒有不像廠商的名稱）—");
+  for (const v of g.nodes.filter((n) => n.isVendor)) {
+    const ls = g.links.filter((l) => l.type === "vendor" && l.source === v.id);
+    console.log(`  ${(v.vendorName || v.name).padEnd(14)}${v.type === "listed" ? `（上市櫃 ${v.code}）` : ""}：${ls.length} 家 → ${ls.map((l) => nm(l.target)).join("、")}`);
+  }
 
-  const named = new Set(g.events.filter((e) => e.vendors.length).map((e) => e.id));
-  const unnamed = g.events.filter((e) => e.category === "委外供應鏈" && !named.has(e.id) && !g.nodes.find((n) => n.id === e.announcer)?.isVendor);
-  console.log(`\n— 委外供應鏈但說明沒點名已知廠商：${unnamed.length} 則（不建立關係）—`);
-  for (const e of unnamed) { const t = e.desc.replace(/\s+/g, ""); const m = t.match(/(?:廠商|業者|服務商|平台)[^。，,]{0,26}/); console.log(`  ${e.date} ${e.company.padEnd(8)} ｜${(m?.[0] ?? e.subject).slice(0, 40)}`); }
+  // 有廠商字樣、卻沒抽到廠商的事件（所有分類；廠商自己發的公告不算）。多半是說明本來就沒寫廠商名；
+  // 若看到寫得很明確的名稱，代表抽取規則漏了寫法：先補測試的正例，再改 src/vendors.mjs（不要只把名字加進名單）。
+  const unnamed = g.events.filter((e) => e.category !== "其他" && !e.vendors.length && VENDOR_CUE.test(`${e.subject}\n${e.desc}`.replace(/\s+/g, "")) && !g.nodes.find((n) => n.id === e.announcer)?.isVendor);
+  console.log(`\n— 有廠商字樣但沒抽到廠商：${unnamed.length} 則（不建立關係）—`);
+  for (const e of unnamed) { const t = e.desc.replace(/\s+/g, ""); const m = VENDOR_CUE.exec(t); console.log(`  ${e.date} ${e.company.padEnd(8)} ${e.category.padEnd(5)} ｜${(m ? t.slice(Math.max(0, m.index - 4), m.index + 30) : e.subject).slice(0, 40)}`); }
 
+  // 這些事件裡「廠商字樣附近出現的公司全名」：抽取器刻意略過的（協助處理方、子公司…），人工確認略過得對不對
   const cand = {};
-  // 未點名已知廠商的委外事件，說明裡「廠商／業者／服務商」後面接的公司名，可能是尚未收錄的廠商
-  for (const e of unnamed) for (const m of e.desc.replace(/\s+/g, "").matchAll(/(?:廠商|業者|服務商|平台)[（(]?([一-鿿A-Za-z0-9()（）]{2,24}?(?:股份有限公司|有限公司))/g)) cand[m[1]] = (cand[m[1]] ?? 0) + 1;
-  console.log("\n— 未點名事件中出現的公司名稱候選（可能是尚未收錄的廠商，請人工判斷後加進 VENDORS）—", cand);
+  for (const e of unnamed) { const t = e.desc.replace(/\s+/g, ""); for (const m of t.matchAll(new RegExp(`(?:${VENDOR_CUE.source})[^。]{0,30}?([一-鿿A-Za-z0-9]{2,16}(?:股份有限公司|有限公司))`, "g"))) cand[m[1]] = (cand[m[1]] ?? 0) + 1; }
+  console.log("\n— 抽取器略過的公司全名候選（確認都是協助處理方／子公司等非肇事廠商）—", cand);
 
   const deg = {}; for (const l of g.links) { deg[l.source] = (deg[l.source] ?? 0) + 1; deg[l.target] = (deg[l.target] ?? 0) + 1; }
   console.log(`\n— 無任何關係的節點：${g.nodes.filter((n) => !deg[n.id]).length}／${g.nodes.length}`);
